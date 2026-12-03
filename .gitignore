@@ -1,0 +1,28 @@
+# Virtual environment
+.venv/
+venv/
+
+# API credentials
+.env
+.env.*
+!.env.example
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Testing
+.pytest_cache/
+
+# Local data cache
+cache/
+
+# IDE settings
+.vscode/
+.idea/
+
+# macOS
+.DS_Store

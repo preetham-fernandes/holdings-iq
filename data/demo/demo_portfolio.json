@@ -1,0 +1,10 @@
+[
+  {"ticker": "AAPL",  "shares": 40,    "avg_cost": 150.00},
+  {"ticker": "MSFT",  "shares": 120,   "avg_cost": 280.00},
+  {"ticker": "JPM",   "shares": 25,    "avg_cost": 140.00},
+  {"ticker": "KO",    "shares": 60,    "avg_cost": 58.00},
+  {"ticker": "XOM",   "shares": 30,    "avg_cost": 95.00},
+  {"ticker": "BRK-B", "shares": 12.5,  "avg_cost": 320.00},
+  {"ticker": "RIVN",  "shares": 200,   "avg_cost": 18.00},
+  {"ticker": "RDDT",  "shares": 15,    "avg_cost": 60.00}
+]
