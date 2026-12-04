@@ -1,2 +1,5 @@
 # All AI logs should be noted here
 
+[2026-12-04] Stage 1 – validate_ticker
+- First version (AI) used the price fallback cache inside validation, so a cached ticker passed during a provider outage, and it accepted ETFs. Both conflicted with the Stage 1 spec. Rewritten to check a US-listed equity and to return False on outages.
+- AI treated every HTTP error as a provider outage. The live smoke test showed Yahoo answers HTTP 404 for an unknown symbol (ZZZZZ), so it was misreported as an outage. Rectified: 404 means not_found, 429 means rate limited, other errors mean provider error. Five tests added.
