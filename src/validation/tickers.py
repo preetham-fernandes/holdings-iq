@@ -8,6 +8,7 @@ reported as proof that a symbol does not exist.
 """
 import logging
 import re
+import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
 
@@ -19,7 +20,7 @@ from yfinance.exceptions import YFException, YFRateLimitError, YFTickerMissingEr
 logger = logging.getLogger(__name__)
 
 # Letters only, 1-5 characters, with an optional share-class suffix (e.g. BRK-B, BF-B).
-# Yahoo writes share classes with a hyphen; BRK.B passes the format check but Yahoo does not know it.
+# Yahoo writes share classes with a hyphen; the dot is accepted as input and converted to a hyphen.
 _TICKER_PATTERN = re.compile(r"^[A-Z]{1,5}([.-][A-Z]{1,2})?$")
 
 US_TIMEZONE = "America/New_York"
@@ -55,23 +56,30 @@ class TickerCheck:
 
 
 def normalise_ticker(ticker):
-    """Trimmed, uppercase ticker, or None if it is not a plausible symbol. No network."""
+    """Trimmed, uppercase ticker, or None if it is not a plausible symbol. No network.
+    Share-class dots become hyphens, because Yahoo writes BRK-B, not BRK.B."""
     if not isinstance(ticker, str):
         return None
     cleaned = ticker.strip().upper()
-    return cleaned if _TICKER_PATTERN.match(cleaned) else None
+    if not _TICKER_PATTERN.match(cleaned):
+        return None
+    return cleaned.replace(".", "-")
 
+
+_exception_lock = threading.Lock()
 
 @contextmanager
 def _provider_exceptions_visible():
     """yfinance hides errors by default (it logs and returns empty data). Show them for one call,
-    so an outage can be told apart from an unknown symbol. Restores the previous setting."""
-    previous = yf.config.debug.hide_exceptions
-    yf.config.debug.hide_exceptions = False
-    try:
-        yield
-    finally:
-        yf.config.debug.hide_exceptions = previous
+    so an outage can be told apart from an unknown symbol. The lock stops two overlapping
+    calls from restoring the wrong setting. Restores the previous setting."""
+    with _exception_lock:
+        previous = yf.config.debug.hide_exceptions
+        yf.config.debug.hide_exceptions = False
+        try:
+            yield
+        finally:
+            yf.config.debug.hide_exceptions = previous
 
 
 def _fetch_market_metadata(symbol):

@@ -73,6 +73,11 @@ A table with one row per rule: `metric`, `operator`, `target`, `actual`, `status
 
 | Function | Input | Output |
 |---|---|---|
+| `initialize_portfolio()`    | none    | bool                                         |
+| `validate_holding(holding)` | Holding | (Holding, None) or (None, error message str) |
+| `reset_portfolio_to_demo()` | none    | bool                                         |
+| `normalise_ticker(ticker)`  | str     | str or None                                  |
+| `check_ticker(ticker)`      | str     | TickerCheck {symbol, status, detail}         |
 | `validate_ticker(ticker)` | str | bool |
 | `get_price(ticker)` | str | Price result or None |
 | `get_fundamentals(ticker)` | str | Fundamentals result or None |

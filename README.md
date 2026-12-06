@@ -18,7 +18,7 @@ FIN42330 Python for Financial Data Science – Group Project, Section B.
    - macOS/Linux: `python3 -m venv .venv && source .venv/bin/activate`
    - Windows: `py -m venv .venv` then `.venv\Scripts\Activate.ps1`
 3. Install dependencies: `pip install -r requirements.txt`
-4. Open `.env` and fill in your keys:
+4. Copy `.env.example` to `.env` and fill in your keys:
    - `GEMINI_API_KEY=` <your key>
    - <SEC EDGAR contact email key, if you decide to use one>
 

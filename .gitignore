@@ -26,3 +26,6 @@ cache/
 
 # macOS
 .DS_Store
+
+#Ignore user input files
+data/user/

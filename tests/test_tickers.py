@@ -140,3 +140,7 @@ def test_http_errors(monkeypatch, exc, status):
     monkeypatch.setattr(tickers, "_fetch_market_metadata", provider_raises(exc))
     assert tickers.validate_ticker("ZZZZZ") is False
     assert tickers.check_ticker("ZZZZZ").status == status
+
+@pytest.mark.parametrize("raw, symbol", [("brk.b", "BRK-B"), (" BF.B ", "BF-B")])
+def test_share_class_dot_becomes_hyphen(raw, symbol):
+    assert tickers.normalise_ticker(raw) == symbol
