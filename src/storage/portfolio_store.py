@@ -4,13 +4,11 @@ CONTRACT: section 6 (Holding), section 7 (Storage), section 9 (functions).
 Holding = {"ticker": str, "shares": float, "avg_cost": float}.
 Failures return None (or False for bool functions) and are logged. Nothing raises.
 """
-import json
 import logging
 import math
-import os
-import tempfile
 from pathlib import Path
 
+from src.storage.json_io import read_json, write_json_atomic
 from src.validation.tickers import PROVIDER_FAILURES, check_ticker, normalise_ticker
 
 logger = logging.getLogger(__name__)
@@ -69,11 +67,8 @@ def validate_holding(holding):
 
 def _read_holdings(path):
     """Read and check a portfolio JSON file. List of Holding, or None on any problem."""
-    try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError) as exc:
-        logger.error("Could not read portfolio file %s: %s", path, exc)
+    data = read_json(path)
+    if data is None:
         return None
     if not isinstance(data, list):
         logger.error("Portfolio file %s must contain a JSON list.", path)
@@ -86,28 +81,6 @@ def _read_holdings(path):
             return None
         holdings.append(clean)
     return holdings
-
-
-def _write_json_atomic(path, data):
-    """Write to a temporary file in the same folder, then replace the target."""
-    tmp_name = None
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp_name, path)
-        return True
-    except (OSError, TypeError, ValueError) as exc:
-        logger.error("Could not write %s: %s", path, exc)
-        if tmp_name:
-            try:
-                os.remove(tmp_name)
-            except OSError:
-                pass
-        return False
 
 
 def initialize_portfolio():
@@ -125,7 +98,7 @@ def initialize_portfolio():
     demo = _read_holdings(DEMO_PATH)
     if demo is None:
         return False
-    return _write_json_atomic(USER_PATH, demo)
+    return write_json_atomic(USER_PATH, demo)
 
 
 def load_portfolio():
@@ -145,7 +118,7 @@ def save_portfolio(holdings):
             logger.error("Portfolio not saved: %s", error)
             return False
         cleaned.append(clean)
-    return _write_json_atomic(USER_PATH, cleaned)
+    return write_json_atomic(USER_PATH, cleaned)
 
 
 def add_holding(holding):
@@ -180,4 +153,4 @@ def reset_portfolio_to_demo():
     demo = _read_holdings(DEMO_PATH)
     if demo is None:
         return False
-    return _write_json_atomic(USER_PATH, demo)
+    return write_json_atomic(USER_PATH, demo)

@@ -4,7 +4,9 @@ import logging
 import streamlit as st
 
 from src.storage.portfolio_store import initialize_portfolio
+from src.storage.thesis_store import initialize_theses
 from src.ui.input_pages import render_portfolio_page
+from src.ui.thesis_pages import render_thesis_page
 
 logging.basicConfig(
     level=logging.INFO,
@@ -12,7 +14,7 @@ logging.basicConfig(
 )
 
 # Only implemented pages are listed. Later stages add entries here.
-PAGES = {"Portfolio": render_portfolio_page}
+PAGES = {"Portfolio": render_portfolio_page, "Thesis": render_thesis_page}
 
 
 def render_sidebar():
@@ -27,9 +29,14 @@ def render_sidebar():
 
 
 def main():
+    st.set_page_config(page_title="HoldingsIQ")
     page = render_sidebar()
     if not initialize_portfolio():
         st.error("HoldingsIQ could not prepare your portfolio file. "
+                 "Check the terminal log for details.")
+        st.stop()
+    if not initialize_theses():
+        st.error("HoldingsIQ could not prepare your theses file. "
                  "Check the terminal log for details.")
         st.stop()
     st.title("HoldingsIQ")

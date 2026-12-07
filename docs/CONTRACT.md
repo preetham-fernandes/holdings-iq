@@ -42,14 +42,38 @@ An unavailable value is `None`.
 - `metric` (str, from `metrics.py`), `operator` (str), `value` (float)
 
 **Thesis record**
-- `ticker` (str), `version` (int), `text` (str), `rules` (list of Rule), `created` (ISO datetime)
+- `ticker` (str), `version` (int), `status` (str: `"purchased"` or `"considering"`, chosen by the user), `text` (str), `rules` (list of Rule, may be empty), `created` (ISO datetime, UTC with offset)
 - Every saved edit creates a new version. Old versions are kept. The latest version of a ticker is the one with the highest `version`.
+- Saving with no change does not create a version. No change means: same status, same text after trimming spaces, same rules in any order (values compared as numbers).
+- Versions of a ticker run 1, 2, 3, ... with no gaps.
+- A thesis with no rules is valid and is shown as "not monitored".
 
 **Demo account:** uses the same Holding and Thesis schemas. There is no separate schema.
 
+## 6a. Thesis validity
+A rule states a condition that must stay true. A breach means the condition no longer holds.
+
+Blocking (the thesis cannot be saved):
+- Text is empty or only spaces.
+- Status is not `"purchased"` or `"considering"`.
+- Ticker fails `normalise_ticker`, or is not in the portfolio and `check_ticker` does not confirm it.
+- A rule has a missing field, a metric not in `metrics.py`, an operator not in section 5, or a value that is not a finite number (booleans, strings, NaN and infinity are rejected).
+- Two rules on the same metric contradict each other (no value can satisfy both, e.g. `roe > 0.20` and `roe < 0.10`).
+
+Warnings (shown, saving is allowed):
+- A metric with unit `decimal` has a value above 1 or below -1 (above 100% or below -100%).
+- A metric with unit `ratio` has a negative value.
+- A rule is a duplicate of, or made redundant by, another rule on the same metric.
+- Status does not match the portfolio (`"purchased"` but not held, or `"considering"` but held).
+
+Display: users see and type decimal metrics as percentages (15 means 0.15) and ratios as multiples (1.5x). Stored values always use the units in section 1. Display labels come from `metrics.py`.
+
+`thesis_to_rules` only creates rules from numbers the user wrote. Vague conditions stay in the text.
+
 ## 7. Storage
 - Portfolio: a JSON list of Holdings in the user data folder.
-- Theses: a JSON list of Thesis records (all versions) in the user data folder.
+- Theses: a JSON list of Thesis records (all versions) in the user data folder (`data/user/theses.json`). On first run it is copied from `data/demo/demo_theses.json`. An existing user file is never overwritten.
+- Clearing or resetting the portfolio does not change the theses.
 - Fallback cache: local JSON files holding the last successful response per data type and ticker.
 
 ## 8. Data results
@@ -87,6 +111,11 @@ A table with one row per rule: `metric`, `operator`, `target`, `actual`, `status
 | `save_portfolio(holdings)` | list of Holding | bool |
 | `add_holding(holding)` | Holding | merged list of Holding |
 | `load_theses()` | none | list of Thesis record |
-| `save_thesis(ticker, text, rules)` | str, str, list of Rule | new Thesis record or None |
+| `initialize_theses()` | none | bool |
+| `validate_thesis(draft)` | {ticker, status, text, rules} | (clean draft, list of warning str) or (None, error message str) |
+| `save_thesis(ticker, text, rules, status)` | str, str, list of Rule, str | new Thesis record, the unchanged latest record if nothing changed, or None |
+| `get_latest_thesis(ticker)` | str | Thesis record or None |
+| `clear_theses()` | none | bool |
+| `reset_theses_to_demo()` | none | bool |
 | `thesis_to_rules(text, ticker)` | str, str | list of Rule or None |
 | `explain_breach(thesis, check_table)` | Thesis record, rule check table | str or None |

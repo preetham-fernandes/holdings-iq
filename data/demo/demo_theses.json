@@ -1,0 +1,87 @@
+[
+  {
+    "ticker": "AAPL", "version": 1, "status": "purchased",
+    "text": "Bought for steady revenue growth from services and very high profitability.",
+    "rules": [
+      {"metric": "revenue_growth", "operator": ">", "value": 0.05},
+      {"metric": "net_margin", "operator": ">", "value": 0.2}
+    ],
+    "created": "2026-11-02T09:00:00+00:00"
+  },
+  {
+    "ticker": "AAPL", "version": 2, "status": "purchased",
+    "text": "Bought for steady revenue growth from services and very high profitability. Added a valuation limit: I would rethink the position if the P/E goes above 40.",
+    "rules": [
+      {"metric": "revenue_growth", "operator": ">", "value": 0.05},
+      {"metric": "net_margin", "operator": ">", "value": 0.2},
+      {"metric": "trailing_pe", "operator": "<", "value": 40}
+    ],
+    "created": "2026-11-20T09:00:00+00:00"
+  },
+  {
+    "ticker": "MSFT", "version": 1, "status": "purchased",
+    "text": "Cloud growth should keep revenue rising by more than 10% a year with net margins above 30%.",
+    "rules": [
+      {"metric": "revenue_growth", "operator": ">", "value": 0.1},
+      {"metric": "net_margin", "operator": ">", "value": 0.3}
+    ],
+    "created": "2026-11-02T09:05:00+00:00"
+  },
+  {
+    "ticker": "JPM", "version": 1, "status": "purchased",
+    "text": "Best-run large US bank. I expect return on equity to stay above 12%.",
+    "rules": [
+      {"metric": "roe", "operator": ">", "value": 0.12}
+    ],
+    "created": "2026-11-02T09:10:00+00:00"
+  },
+  {
+    "ticker": "KO", "version": 1, "status": "purchased",
+    "text": "Long-term dividend holding. Strong global brand and trustworthy management.",
+    "rules": [],
+    "created": "2026-11-02T09:15:00+00:00"
+  },
+  {
+    "ticker": "XOM", "version": 1, "status": "purchased",
+    "text": "Conservative balance sheet through the oil cycle. Debt to equity should stay below 0.4 and ROE above 10%.",
+    "rules": [
+      {"metric": "debt_to_equity", "operator": "<", "value": 0.4},
+      {"metric": "roe", "operator": ">", "value": 0.1}
+    ],
+    "created": "2026-11-02T09:20:00+00:00"
+  },
+  {
+    "ticker": "BRK-B", "version": 1, "status": "purchased",
+    "text": "Diversified compounder with little debt. ROE should stay above 8%.",
+    "rules": [
+      {"metric": "roe", "operator": ">", "value": 0.08}
+    ],
+    "created": "2026-11-02T09:25:00+00:00"
+  },
+  {
+    "ticker": "RIVN", "version": 1, "status": "purchased",
+    "text": "Speculative EV position. Revenue must keep growing above 20% and losses must narrow to a net margin better than -50%.",
+    "rules": [
+      {"metric": "revenue_growth", "operator": ">", "value": 0.2},
+      {"metric": "net_margin", "operator": ">", "value": -0.5}
+    ],
+    "created": "2026-11-02T09:30:00+00:00"
+  },
+  {
+    "ticker": "RDDT", "version": 1, "status": "purchased",
+    "text": "Bought for fast user and advertising growth. Revenue growth should stay above 30%.",
+    "rules": [
+      {"metric": "revenue_growth", "operator": ">", "value": 0.3}
+    ],
+    "created": "2026-11-02T09:35:00+00:00"
+  },
+  {
+    "ticker": "NVDA", "version": 1, "status": "considering",
+    "text": "Considering a position if AI demand keeps revenue growth above 30% while the P/E stays below 60.",
+    "rules": [
+      {"metric": "revenue_growth", "operator": ">", "value": 0.3},
+      {"metric": "trailing_pe", "operator": "<", "value": 60}
+    ],
+    "created": "2026-11-25T10:00:00+00:00"
+  }
+]
