@@ -26,8 +26,20 @@ Old data must never be returned as live.
 - If a live fetch fails and no saved response exists, return `None`.
 
 ## 4. Metrics
-Six metrics, latest annual figures, as decimals: `revenue_growth`, `eps_growth`, `net_margin`, `roe`, `debt_to_equity`, `trailing_pe`.
-An unavailable value is `None`.
+Six metrics, as decimals or ratios: `revenue_growth`, `eps_growth`, `net_margin`, `roe`, `debt_to_equity`, `trailing_pe`.
+Five use the latest annual figures. `trailing_pe` uses the last 4 quarters (trailing twelve months), as its name says.
+An unavailable value is `None`. Computed values are returned as they are, including negative ones (e.g. growth from a loss year, a negative P/E).
+
+| Metric | Definition |
+|---|---|
+| `revenue_growth` | Total Revenue (year t) / Total Revenue (year t-1) - 1. Fallback: yfinance Operating Revenue when Total Revenue is missing, logged; both years use the same row. |
+| `eps_growth` | Diluted EPS t / t-1 - 1 from the latest 10-K on SEC EDGAR (basic if diluted is missing; both years use the same kind). Fallback: yfinance net income to common / year-end ordinary shares, logged. EDGAR is used only if its fiscal year ends within 7 days of the yfinance year. |
+| `net_margin` | Net Income Common Stockholders / Total Revenue (same fallback as `revenue_growth`) |
+| `roe` | Net Income Common Stockholders / year-end Stockholders Equity |
+| `debt_to_equity` | (Current Debt + Long Term Debt) / Stockholders Equity. Fallback: yfinance Total Debt (can include leases), logged. |
+| `trailing_pe` | Market cap (`fast_info`) / sum of the last 4 quarters of Net Income Common Stockholders. `None` unless all 4 quarters are present. |
+
+Years t and t-1 must be consecutive fiscal years. A fetch fails (section 3) only when the annual income statement or balance sheet cannot be retrieved; a single missing line makes only that metric `None`.
 
 ## 5. Operators
 `>`, `<`, `>=`, `<=`
@@ -59,6 +71,8 @@ An unavailable value is `None`.
 
 **Fundamentals result**
 `{"ticker": str, "metrics": {<6 metric names>: float | None}, "fiscal_year_end": str | None, "source": str, "data_mode": str, "as_of": str}`
+- `source` is `"yfinance + SEC EDGAR"` when EPS came from EDGAR, otherwise `"yfinance"`.
+- `as_of` is the retrieval time (UTC), because `trailing_pe` uses the current market cap. `fiscal_year_end` is the date of the annual statements.
 
 **Earnings result**
 `{"ticker": str, "upcoming": {"date": str, "eps_estimate": float | None} | None, "history": [{"date": str, "eps_estimate": float | None, "eps_actual": float | None, "surprise": float | None}], "source": str, "data_mode": str, "as_of": str}`
