@@ -119,5 +119,5 @@ A table with one row per rule: `metric`, `operator`, `target`, `actual`, `status
 | `reset_theses_to_demo()` | none | bool |
 | `thesis_to_rules(text, ticker)` | str, str | list of Rule or None |
 | `explain_breach(thesis, check_table)` | Thesis record, rule check table | str or None |
-| gemini_key_present() | none  | bool        |
-| call_gemini(prompt)  | str   | str or None |
+| `gemini_key_present()` | none  | bool        |
+| `call_gemini(prompt)`  | str   | str or None |
