@@ -3,3 +3,6 @@
 [2026-12-04] Stage 1 – validate_ticker
 - First version (AI) used the price fallback cache inside validation, so a cached ticker passed during a provider outage, and it accepted ETFs. Both conflicted with the Stage 1 spec. Rewritten to check a US-listed equity and to return False on outages.
 - AI treated every HTTP error as a provider outage. The live smoke test showed Yahoo answers HTTP 404 for an unknown symbol (ZZZZZ), so it was misreported as an outage. Rectified: 404 means not_found, 429 means rate limited, other errors mean provider error. Five tests added.
+
+[2026-12-07] get_fundamentals – live test
+- On 7 Dec Yahoo stopped sending "Total Revenue" for all 8 demo tickers (only "Operating Revenue"), so revenue metrics came back None. Added a logged fallback to Operating Revenue, using the same row for both years. Checked against the 4 Dec Total Revenue: equal for 7 tickers, RDDT about 6% lower (documented as a known limitation).
