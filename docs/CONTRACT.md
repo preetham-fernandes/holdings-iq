@@ -98,7 +98,7 @@ A table with one row per rule: `metric`, `operator`, `target`, `actual`, `status
 | Function | Input | Output |
 |---|---|---|
 | `initialize_portfolio()`    | none    | bool                                         |
-| `validate_holding(holding)` | Holding | (Holding, None) or (None, error message str) |
+| `validate_holding(holding)` | Holding | tuple |
 | `reset_portfolio_to_demo()` | none    | bool                                         |
 | `normalise_ticker(ticker)`  | str     | str or None                                  |
 | `check_ticker(ticker)`      | str     | TickerCheck {symbol, status, detail}         |
@@ -112,10 +112,12 @@ A table with one row per rule: `metric`, `operator`, `target`, `actual`, `status
 | `add_holding(holding)` | Holding | merged list of Holding |
 | `load_theses()` | none | list of Thesis record |
 | `initialize_theses()` | none | bool |
-| `validate_thesis(draft)` | {ticker, status, text, rules} | (clean draft, list of warning str) or (None, error message str) |
+| `validate_thesis(draft)` | {ticker, status, text, rules} | tuple |
 | `save_thesis(ticker, text, rules, status)` | str, str, list of Rule, str | new Thesis record, the unchanged latest record if nothing changed, or None |
 | `get_latest_thesis(ticker)` | str | Thesis record or None |
 | `clear_theses()` | none | bool |
 | `reset_theses_to_demo()` | none | bool |
 | `thesis_to_rules(text, ticker)` | str, str | list of Rule or None |
 | `explain_breach(thesis, check_table)` | Thesis record, rule check table | str or None |
+| gemini_key_present() | none  | bool        |
+| call_gemini(prompt)  | str   | str or None |

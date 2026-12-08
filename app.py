@@ -1,6 +1,6 @@
 """HoldingsIQ - entry point. Start with: streamlit run app.py"""
 import logging
-
+from src.llm.client import gemini_key_present
 import streamlit as st
 
 from src.storage.portfolio_store import initialize_portfolio
@@ -25,6 +25,7 @@ def render_sidebar():
     st.sidebar.subheader("System status")
     st.sidebar.write("Storage: local JSON files")
     st.sidebar.write("Gemini API key: not checked")
+    st.sidebar.write("Gemini API key: " + ("configured" if gemini_key_present() else "missing"))
     return page
 
 

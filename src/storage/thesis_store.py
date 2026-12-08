@@ -188,13 +188,14 @@ def _same_content(record, draft):
 
 
 def save_thesis(ticker, text, rules, status):
-    """Save a new version (offline checks only; call validate_thesis first in the UI).
+    """Validate (all contract checks) and save a new version.
 
     Returns the new Thesis record, the unchanged latest record if nothing changed, or None.
     """
-    draft, error = _clean_draft({"ticker": ticker, "text": text, "rules": rules, "status": status})
-    if error:
-        logger.error("Thesis not saved: %s", error)
+    draft, result = validate_thesis(
+        {"ticker": ticker, "text": text, "rules": rules, "status": status})
+    if draft is None:
+        logger.error("Thesis not saved: %s", result)
         return None
     records = load_theses()
     if records is None:
