@@ -12,6 +12,7 @@ cycler==0.12.1
 fonttools==4.69.1
 h11==0.16.0
 idna==3.21
+iniconfig==2.3.1
 itsdangerous==2.2.0
 Jinja2==3.1.6
 jsonschema==4.26.0
@@ -27,11 +28,14 @@ pandas==3.1.2
 peewee==4.5.3
 pillow==13.0.0
 platformdirs==4.14.9
+pluggy==1.7.0
 protobuf==7.36.2
 pyarrow==26.0.1
 pycparser==3.12
 pydeck==0.9.3
+Pygments==2.21.0
 pyparsing==3.3.3
+pytest==9.2.0
 python-dateutil==4.0.0
 python-dotenv==1.2.4
 python-multipart==0.0.34
