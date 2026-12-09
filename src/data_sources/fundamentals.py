@@ -64,7 +64,7 @@ def _value(frame, row, column):
 
 def _matching_column(frame, year_end):
     """Column of frame for the same fiscal year end (dates can differ by a few days)."""
-    if frame is None:
+    if frame is None or year_end is None:
         return None
     return next((c for c in frame.columns if is_same_period(c, year_end)), None)
 
@@ -79,38 +79,45 @@ def _revenue_row(ticker, income, latest):
     return None
 
 
-def _eps_growth(ticker, income, balance, latest, previous):
-    """(eps_growth, fiscal_year_end, used_edgar). EDGAR first, yfinance fallback."""
+def _eps_pair(ticker, income, balance, latest, previous):
+    """(eps, eps_previous, fiscal_year_end, used_edgar). EDGAR first, yfinance fallback."""
     edgar = get_annual_eps(ticker)
     if edgar is not None and is_same_period(edgar["fiscal_year_end"], latest):
-        return growth(edgar["eps"], edgar["eps_previous"]), edgar["fiscal_year_end"], True
+        return edgar["eps"], edgar["eps_previous"], edgar["fiscal_year_end"], True
     if edgar is not None:
         logger.info("EDGAR EPS for %s is for %s but yfinance has %s; using yfinance EPS.",
                     ticker, edgar["fiscal_year_end"], latest)
     logger.info("EPS fallback for %s: net income / year-end ordinary shares (yfinance).", ticker)
-    if previous is None:
-        return None, latest, False
     eps_now = ratio(_value(income, NET_INCOME, latest),
                     _value(balance, SHARES, _matching_column(balance, latest)))
     eps_before = ratio(_value(income, NET_INCOME, previous),
                        _value(balance, SHARES, _matching_column(balance, previous)))
-    return growth(eps_now, eps_before), latest, False
+    return eps_now, eps_before, latest, False
 
 
-def _trailing_pe(ticker, quarterly, market_cap):
-    """Market cap / sum of the last 4 quarters' net income. None unless all 4 are present."""
+def _ttm_net_income(ticker, quarterly):
+    """Sum of the last 4 quarters' net income, or None unless all 4 are present."""
     quarterly = _by_date(quarterly)
     if quarterly is None or NET_INCOME not in quarterly.index:
         return None
-    last_four = list(quarterly.loc[NET_INCOME].iloc[:4])
-    ttm = ttm_sum(last_four)
+    ttm = ttm_sum(list(quarterly.loc[NET_INCOME].iloc[:4]))
     if ttm is None:
         logger.info("Trailing P/E for %s: fewer than 4 complete quarters.", ticker)
-    return ratio(market_cap, ttm)
+    return ttm
+
+
+def _why_missing(numerator, denominator):
+    """Reason a ratio or growth is None. Each part is (description, value)."""
+    missing = [name for name, value in (numerator, denominator) if value is None]
+    if missing:
+        return "Missing data: " + " and ".join(missing) + "."
+    return f"{denominator[0].capitalize()} is zero."
 
 
 def _calculate(ticker, income, balance, quarterly, market_cap):
-    """The six metrics and the fiscal year details, or None if no annual statements."""
+    """(metrics, notes, fiscal_year_end, used_edgar), or None if no annual statements.
+
+    notes says, per metric, why it is None or which fallback source was used."""
     income, balance = _by_date(income), _by_date(balance)
     if income is None or balance is None:
         logger.warning("No annual statements for %s from yfinance.", ticker)
@@ -122,6 +129,8 @@ def _calculate(ticker, income, balance, quarterly, market_cap):
     year_end_balance = _matching_column(balance, latest)
 
     revenue_row = _revenue_row(ticker, income, latest)
+    revenue = _value(income, revenue_row, latest)
+    revenue_before = _value(income, revenue_row, previous)
     net_income = _value(income, NET_INCOME, latest)
     equity = _value(balance, EQUITY, year_end_balance)
     debt, used_total_debt = total_debt(
@@ -130,19 +139,42 @@ def _calculate(ticker, income, balance, quarterly, market_cap):
         _value(balance, REPORTED_TOTAL_DEBT, year_end_balance))
     if used_total_debt:
         logger.info("Debt fallback for %s: yfinance Total Debt (may include leases).", ticker)
-    eps_growth, fiscal_year_end, used_edgar = _eps_growth(
+    eps, eps_before, fiscal_year_end, used_edgar = _eps_pair(
         ticker, income, balance, latest, previous)
+    ttm = _ttm_net_income(ticker, quarterly)
 
-    metrics = {
-        "revenue_growth": growth(_value(income, revenue_row, latest),
-                                 _value(income, revenue_row, previous)),
-        "eps_growth": eps_growth,
-        "net_margin": ratio(net_income, _value(income, revenue_row, latest)),
-        "roe": ratio(net_income, equity),
-        "debt_to_equity": ratio(debt, equity),
-        "trailing_pe": _trailing_pe(ticker, quarterly, market_cap),
+    # (numerator, denominator) for each metric; growth is numerator / denominator - 1
+    parts = {
+        "revenue_growth": (("revenue this year", revenue), ("revenue last year", revenue_before)),
+        "eps_growth": (("EPS this year", eps), ("EPS last year", eps_before)),
+        "net_margin": (("net income", net_income), ("revenue", revenue)),
+        "roe": (("net income", net_income), ("shareholders' equity", equity)),
+        "debt_to_equity": (("debt", debt), ("shareholders' equity", equity)),
+        "trailing_pe": (("market cap", number(market_cap)),
+                        ("net income for 4 complete quarters", ttm)),
     }
-    return metrics, fiscal_year_end, used_edgar
+    metrics, notes = {}, {}
+    for name, (top, bottom) in parts.items():
+        compute = growth if name.endswith("_growth") else ratio
+        metrics[name] = compute(top[1], bottom[1])
+        if metrics[name] is None:
+            notes[name] = _why_missing(top, bottom)
+    fallbacks = {
+        "revenue_growth": revenue_row not in (None, REVENUE_ROWS[0]),
+        "net_margin": revenue_row not in (None, REVENUE_ROWS[0]),
+        "eps_growth": not used_edgar,
+        "debt_to_equity": used_total_debt,
+    }
+    fallback_text = {
+        "revenue_growth": "Revenue from Operating Revenue (Total Revenue missing).",
+        "net_margin": "Revenue from Operating Revenue (Total Revenue missing).",
+        "eps_growth": "EPS estimated as net income / year-end shares (no matching 10-K EPS).",
+        "debt_to_equity": "Debt from Total Debt, which can include leases.",
+    }
+    for name, used in fallbacks.items():
+        if used and name not in notes:
+            notes[name] = fallback_text[name]
+    return metrics, notes, fiscal_year_end, used_edgar
 
 
 def get_fundamentals(ticker):
@@ -158,10 +190,11 @@ def get_fundamentals(ticker):
         return None
     if calculated is None:
         return None
-    metrics, fiscal_year_end, used_edgar = calculated
+    metrics, notes, fiscal_year_end, used_edgar = calculated
     return {
         "ticker": symbol,
         "metrics": {name: metrics.get(name) for name in METRIC_NAMES},
+        "notes": {name: notes[name] for name in METRIC_NAMES if name in notes},
         "fiscal_year_end": iso_date(fiscal_year_end) if fiscal_year_end else None,
         "source": "yfinance + SEC EDGAR" if used_edgar else "yfinance",
         "data_mode": "live",

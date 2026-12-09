@@ -1,12 +1,10 @@
-"""Thesis page: open or write a thesis, version history, overview of all theses, clear and reset.
+"""Thesis page: open or write a thesis, its rule check and version history, the overview of
+all theses with their results, and clear/reset.
 
 Rules are entered by hand for now. Converting the thesis text into rules with Gemini
-(thesis_to_rules) is added in a later stage. Rule results (pass / needs review) need
-check_rules and are shown as "Not checked" until then.
+(thesis_to_rules) is added in a later stage.
 """
 import math
-from collections import Counter
-from datetime import datetime, timezone
 
 import pandas as pd
 import streamlit as st
@@ -14,9 +12,14 @@ import streamlit as st
 from config.metrics import ALLOWED_OPERATORS, METRIC_NAMES, METRICS
 from src.storage.portfolio_store import load_portfolio
 from src.storage.thesis_store import (
-    clear_theses, load_theses, reset_theses_to_demo, save_thesis, validate_thesis)
+    clear_theses, load_theses, reset_theses_to_demo, save_thesis, status_mismatch,
+    validate_thesis)
+from src.ui.results_pages import (
+    check_all, render_alerts, render_refresh_row, render_rule_check, result_label)
+from src.ui.thesis_history import render_history, rules_text, when
+from src.ui.thesis_help import position, render_rules_guide, render_status_mismatch
 from src.validation.thesis_rules import (
-    STATUSES, format_rule, from_display, is_percent, to_display)
+    STATUSES, from_display, is_percent, to_display)
 from src.validation.tickers import normalise_ticker
 
 FLASH_KEY = "thesis_messages"
@@ -24,6 +27,8 @@ CONFIRM_KEY = "confirm_manage_theses"
 SELECT_KEY = "thesis_select"
 PENDING_KEY = "thesis_pending_select"
 NEW = "+ New thesis"
+NOT_SAVED = " Nothing was saved."
+LAST_RESULTS_KEY = "last_rule_results"   # shown greyed out while rules are re-checked
 COLUMNS = ["Metric", "Operator", "Value"]
 # Editor labels carry the unit the user types in, e.g. "Revenue growth (%)".
 METRIC_OPTION = {m: f"{METRICS[m]['label']} ({'%' if is_percent(m) else 'x'})"
@@ -41,31 +46,12 @@ def _show_flash():
         getattr(st, kind)(text)
 
 
-def _when(created, with_time=False):
-    moment = datetime.fromisoformat(created).astimezone(timezone.utc)
-    return moment.strftime("%d %b %Y, %H:%M UTC" if with_time else "%d %b %Y")
-
-
-def _rules_text(rules):
-    return "; ".join(map(format_rule, rules)) if rules else "Text only"
-
-
 def _latest_by_ticker(records):
     latest = {}
     for record in records:
         if record["ticker"] not in latest or record["version"] > latest[record["ticker"]]["version"]:
             latest[record["ticker"]] = record
     return dict(sorted(latest.items()))
-
-
-def _position(record, held):
-    """Held / Watchlist from the user's status, or a prompt to check it against the portfolio."""
-    if held is None:  # portfolio could not be read
-        return record["status"].capitalize()
-    in_portfolio = record["ticker"] in held
-    if record["status"] == "purchased":
-        return "Held" if in_portfolio else "Check: not in portfolio"
-    return "Check: already held" if in_portfolio else "Watchlist"
 
 
 # --- choosing and editing a thesis -----------------------------------------
@@ -92,8 +78,9 @@ def _is_blank(value):
 
 
 def _rules_from_editor(table):
-    """Rules in CONTRACT units from the editor rows. Empty rows are skipped; part-filled
-    rows are kept with the missing fields left out, so validation reports them."""
+    """Rules in CONTRACT units from the editor rows. Empty rows are skipped. Part-filled
+    rows are caught by _incomplete_row first; any left keep their missing fields out,
+    so validation still reports them."""
     rules = []
     for row in table.to_dict("records"):
         rule = {}
@@ -109,15 +96,28 @@ def _rules_from_editor(table):
     return rules
 
 
+def _incomplete_row(table):
+    """Error naming the first row that is only partly filled in (rows are counted as the
+    user sees them, empty rows included), or None."""
+    for number, row in enumerate(table.to_dict("records"), start=1):
+        filled = {column: not _is_blank(row[column]) for column in COLUMNS}
+        if any(filled.values()) and not all(filled.values()):
+            missing = [column.lower() for column, ok in filled.items() if not ok]
+            metric = OPTION_METRIC.get(row["Metric"])
+            name = METRICS[metric]["label"] if metric else "no metric yet"
+            return f"Row {number} ({name}): fill in the " + " and the ".join(missing) + "."
+    return None
+
+
 def _save(draft, current, latest):
     if current is None and normalise_ticker(draft["ticker"]) in latest:
         st.error(f"{normalise_ticker(draft['ticker'])} already has a thesis. "
-                 "Open it from 'Open a thesis' to edit it.")
+                 "Open it from 'Open a thesis' to edit it." + NOT_SAVED)
         return
     with st.spinner("Checking thesis..."):
         clean, result = validate_thesis(draft)
     if clean is None:
-        st.error(result)
+        st.error(result + NOT_SAVED)
         return
     saved = save_thesis(clean["ticker"], clean["text"], clean["rules"], clean["status"])
     if saved is None:
@@ -127,7 +127,10 @@ def _save(draft, current, latest):
         messages = [("info", "No changes, so no new version was saved.")]
     else:
         messages = [("success", f"Saved {saved['ticker']} thesis, version {saved['version']}.")]
-    messages += [("warning", text) for text in result]
+    holdings = load_portfolio()
+    held = {h["ticker"] for h in holdings} if holdings is not None else set()
+    shown_above = status_mismatch(saved["ticker"], saved["status"], held)  # has its own box
+    messages += [("warning", text) for text in result if text != shown_above]
     _flash(*messages)
     st.session_state[PENDING_KEY] = saved["ticker"]
     st.rerun()
@@ -142,15 +145,15 @@ def render_editor(current, latest):
         else:
             ticker = current["ticker"]
             st.markdown(f"**{ticker}** · version {current['version']} · "
-                        f"saved {_when(current['created'])}")
+                        f"saved {when(current['created'])}")
         status = st.radio("Status", STATUSES, horizontal=True,
                           index=STATUSES.index(current["status"]) if current else 0)
         text = st.text_area("Why did you buy, or why are you considering, this stock?",
                             value=current["text"] if current else "", height=120)
         st.markdown("**Rules** (conditions that should stay true)")
-        st.caption("Type percentages as plain numbers (15 means 15%) and P/E or debt to equity "
-                   "as a multiple (1.5 means 1.5x). Use + under the table to add a rule. "
-                   "Leave the table empty for a text-only thesis.")
+        st.caption("Percentages as plain numbers (15 means 15%). Leave the table empty "
+                   "for a text-only thesis.")
+        render_rules_guide(METRIC_OPTION)
         table = st.data_editor(
             _editor_table(current["rules"] if current else []), num_rows="dynamic",
             hide_index=True, key=f"rules_{suffix}",
@@ -163,6 +166,10 @@ def render_editor(current, latest):
             })
         submitted = st.form_submit_button("Save thesis", type="primary")
     if submitted:
+        incomplete = _incomplete_row(table)
+        if incomplete:
+            st.error(incomplete + NOT_SAVED)
+            return
         draft = {"ticker": ticker, "status": status, "text": text,
                  "rules": _rules_from_editor(table)}
         _save(draft, current, latest)
@@ -170,51 +177,40 @@ def render_editor(current, latest):
 
 # --- history and overview ---------------------------------------------------
 
-def _rule_key(rule):
-    return rule["metric"], rule["operator"], rule["value"]
-
-
-def _key_text(key):
-    return format_rule(dict(zip(("metric", "operator", "value"), key)))
-
-
-def _changes(previous, record):
-    """Short summary of what changed from the previous version."""
-    if previous is None:
-        return "First version"
-    parts = []
-    if previous["status"] != record["status"]:
-        parts.append(f"Status {previous['status']} → {record['status']}")
-    old = Counter(map(_rule_key, previous["rules"]))
-    new = Counter(map(_rule_key, record["rules"]))
-    parts += [f"Added {_key_text(key)}" for key in (new - old).elements()]
-    parts += [f"Removed {_key_text(key)}" for key in (old - new).elements()]
-    if previous["text"] != record["text"]:
-        parts.append("Text edited")
-    return "; ".join(parts)
-
-
-def render_history(records, ticker):
-    versions = sorted((r for r in records if r["ticker"] == ticker), key=lambda r: r["version"])
-    with st.expander(f"Version history ({len(versions)})"):
-        for previous, record in reversed(list(zip([None] + versions[:-1], versions))):
-            st.markdown(f"**v{record['version']} · {_changes(previous, record)}**")
-            st.caption(f"{record['status'].capitalize()} · {_when(record['created'], True)}")
-            st.write(record["text"])
-            st.caption("Rules: " + _rules_text(record["rules"]))
-
-
 def render_overview(latest, held):
     st.subheader("All theses")
     if not latest:
         st.info("You have no theses yet. Choose '+ New thesis' above to write one.")
         return
-    rows = [{"Ticker": ticker, "Position": _position(r, held), "Rules": _rules_text(r["rules"]),
-             "Result": "Not checked", "Updated": f"v{r['version']} · {_when(r['created'])}"}
-            for ticker, r in latest.items()]
-    st.dataframe(rows, hide_index=True)
-    st.caption("Held and Watchlist come from the status you chose. 'Check' means it does not "
-               "match your portfolio. Results appear once rule checking is added.")
+    alert_slot, table_slot, bar_slot = st.empty(), st.empty(), st.empty()
+
+    previous = st.session_state.get(LAST_RESULTS_KEY, {})
+    with alert_slot.container():   # previous alerts stay up while rules are re-checked
+        render_alerts({t: label for t, label in previous.items() if t in latest})
+
+    def draw(results):
+        """Redraw the table. Rows not re-checked yet keep their previous result, greyed out."""
+        rows = [{"Ticker": ticker,
+                 "Result": (result_label(results[ticker]) if ticker in results
+                            else previous.get(ticker, "Checking...")),
+                 "Position": position(r, held), "Rules": rules_text(r["rules"]),
+                 "Updated": f"v{r['version']} · {when(r['created'])}"}
+                for ticker, r in latest.items()]
+        pending = pd.Series([ticker not in results for ticker in latest])
+        table = pd.DataFrame(rows).style.apply(
+            lambda row: ["color: #9aa0a6" if pending[row.name] else ""] * len(row), axis=1)
+        table_slot.dataframe(table, hide_index=True, column_config={
+            "Position": st.column_config.TextColumn(width="medium")})
+
+    results = check_all(latest, bar_slot, on_progress=draw)
+    labels = {t: result_label(r) for t, r in results.items()}
+    st.session_state[LAST_RESULTS_KEY] = labels
+    if labels != previous:
+        with alert_slot.container():
+            render_alerts(labels)
+    st.caption("Position compares the status you chose with your portfolio. "
+               "Open a thesis above to see each rule's result.")
+    render_refresh_row()
 
 
 # --- clear and reset ----------------------------------------------------------
@@ -248,7 +244,10 @@ def render_manage_theses():
 
 def render_thesis_page():
     st.subheader("Investment theses")
-    _show_flash()
+    # Fixed slots keep the page layout the same on every run, so Streamlit updates the
+    # table in place instead of showing the previous run's table as a second copy.
+    with st.empty().container():
+        _show_flash()
     records = load_theses()
     if records is None:
         st.error("Your saved theses could not be read. Use 'Replace all theses with demo "
@@ -259,8 +258,12 @@ def render_thesis_page():
     holdings = load_portfolio()
     held = {h["ticker"] for h in holdings} if holdings is not None else None
     current = render_selector(latest)
+    with st.empty().container():
+        if current is not None:
+            render_status_mismatch(current, held)
     render_editor(current, latest)
     if current is not None:
+        render_rule_check(current)
         render_history(records, current["ticker"])
     render_overview(latest, held)
     render_manage_theses()

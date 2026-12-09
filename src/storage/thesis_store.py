@@ -10,6 +10,7 @@ import logging
 from datetime import datetime, timezone
 from pathlib import Path
 
+from config.metrics import METRICS
 from src.storage.json_io import read_json, write_json_atomic
 from src.storage.portfolio_store import load_portfolio
 from src.validation.thesis_rules import (
@@ -47,16 +48,25 @@ def _clean_draft(draft):
         rules.append(clean)
     metric = find_contradiction(rules)
     if metric:
-        return None, f"The rules on {metric} contradict each other: no value can meet all of them."
+        return None, (f"The rules on {METRICS[metric]['label']} contradict each other: "
+                      "no value can meet all of them.")
     return {"ticker": ticker, "status": status, "text": text, "rules": rules}, None
 
 
+def status_mismatch(ticker, status, held):
+    """Message with a fix if the chosen status does not match the Portfolio page, else None."""
+    if status == "purchased" and ticker not in held:
+        return (f"{ticker} is marked as purchased but isn't on your Portfolio page. "
+                "Add it on the Portfolio page, or change the status to considering.")
+    if status == "considering" and ticker in held:
+        return (f"{ticker} is on your Portfolio page but marked as considering. "
+                "If you bought it, change the status to purchased.")
+    return None
+
+
 def _status_warnings(draft, held):
-    if draft["status"] == "purchased" and draft["ticker"] not in held:
-        return [f"{draft['ticker']} is marked as purchased but is not in your portfolio."]
-    if draft["status"] == "considering" and draft["ticker"] in held:
-        return [f"{draft['ticker']} is in your portfolio but is marked as considering."]
-    return []
+    message = status_mismatch(draft["ticker"], draft["status"], held)
+    return [message] if message else []
 
 
 def validate_thesis(draft):

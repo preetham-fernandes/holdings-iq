@@ -4,7 +4,8 @@ import math
 import pytest
 
 from src.validation.thesis_rules import (
-    clean_rule, clean_status, clean_text, find_contradiction, format_rule, from_display,
+    clean_rule, clean_status, clean_text, find_contradiction, format_actual, format_rule,
+    from_display,
     rule_warnings, to_display)
 
 
@@ -40,6 +41,15 @@ def test_rule_cleaned_to_float():
     assert error is None
     assert clean == {"metric": "roe", "operator": ">", "value": 1.0}
     assert isinstance(clean["value"], float)
+
+
+@pytest.mark.parametrize("rule_, expected", [
+    ({"metric": "roe"}, "Fill in the operator and the value."),
+    ({"metric": "roe", "operator": ">"}, "Fill in the value."),
+    ({"value": 0.1}, "Fill in the metric and the operator."),
+])
+def test_missing_fields_named(rule_, expected):
+    assert clean_rule(rule_) == (None, expected)
 
 
 def test_rule_extra_keys_dropped():
@@ -152,3 +162,11 @@ def test_percent_shown_without_float_noise():
 def test_ratio_not_converted():
     assert to_display("trailing_pe", 40.0) == 40.0
     assert from_display("trailing_pe", 40.0) == 40.0
+
+
+@pytest.mark.parametrize("metric, value, expected", [
+    ("revenue_growth", 0.0839034, "8.39%"), ("net_margin", -0.676815, "-67.68%"),
+    ("roe", 0.15, "15.00%"), ("trailing_pe", 38.4219, "38.42x"), ("debt_to_equity", 0.5, "0.50x"),
+])
+def test_actual_values_always_two_decimals(metric, value, expected):
+    assert format_actual(metric, value) == expected

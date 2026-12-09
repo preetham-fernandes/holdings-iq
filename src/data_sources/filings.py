@@ -6,6 +6,7 @@ EDGAR_IDENTITY in .env (see .env.example). No network calls at import time.
 """
 import logging
 import os
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -17,6 +18,10 @@ logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[2]
 EPS_CONCEPTS = {"EarningsPerShareDiluted": "diluted", "EarningsPerShareBasic": "basic"}
+# Annual EPS only changes with a new 10-K, so a found result is kept for 24 hours in memory.
+# Lookups that found nothing are not kept and are tried again next time.
+EPS_CACHE_SECONDS = 24 * 3600
+_eps_cache = {}   # ticker -> (time.monotonic() when found, result)
 
 
 def annual_eps_facts(facts):
@@ -72,15 +77,26 @@ def _fetch_latest_10k_facts(ticker):
 
 
 def get_annual_eps(ticker):
-    """{"kind", "eps", "eps_previous", "fiscal_year_end": date} from the latest 10-K, or None."""
+    """{"kind", "eps", "eps_previous", "fiscal_year_end": date} from the latest 10-K, or None.
+    A found result is reused for 24 hours (EPS_CACHE_SECONDS)."""
+    cached = _eps_cache.get(ticker)
+    if cached and time.monotonic() - cached[0] < EPS_CACHE_SECONDS:
+        return dict(cached[1])
     try:
         facts = _fetch_latest_10k_facts(ticker)
         if facts is None or facts.empty:
             return None
         pair = pick_eps_pair(annual_eps_facts(facts))
-        if pair is None:
-            logger.info("No consolidated annual EPS for %s in its latest 10-K.", ticker)
-        return pair
     except Exception as exc:
         logger.warning("EDGAR EPS for %s failed: %s: %s", ticker, type(exc).__name__, exc)
         return None
+    if pair is None:
+        logger.info("No consolidated annual EPS for %s in its latest 10-K.", ticker)
+        return None
+    _eps_cache[ticker] = (time.monotonic(), pair)
+    return dict(pair)
+
+
+def _clear_eps_cache():
+    """For tests."""
+    _eps_cache.clear()

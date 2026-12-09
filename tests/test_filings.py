@@ -2,8 +2,16 @@
 from datetime import date
 
 import pandas as pd
+import pytest
 
 import src.data_sources.filings as filings
+
+
+@pytest.fixture(autouse=True)
+def empty_cache():
+    filings._clear_eps_cache()
+    yield
+    filings._clear_eps_cache()
 
 
 def fact(concept, start, end, value, dimensioned=False):
@@ -68,3 +76,46 @@ def test_placeholder_identity_skips_network(monkeypatch):
     monkeypatch.setattr(filings, "_edgar_identity",
                         lambda: "Your full name username@email.com")
     assert filings._fetch_latest_10k_facts("AAPL") is None
+
+
+# --- 24-hour cache --------------------------------------------------------------
+
+def counting_fetch(result):
+    calls = []
+
+    def fetch(ticker):
+        calls.append(ticker)
+        return result
+    return fetch, calls
+
+
+def test_found_eps_is_reused(monkeypatch):
+    fetch, calls = counting_fetch(FACTS)
+    monkeypatch.setattr(filings, "_fetch_latest_10k_facts", fetch)
+    first = filings.get_annual_eps("RDDT")
+    second = filings.get_annual_eps("RDDT")
+    assert first == second and calls == ["RDDT"]
+    second["eps"] = 0                                  # callers get a copy
+    assert filings.get_annual_eps("RDDT")["eps"] == 2.62
+
+
+@pytest.mark.parametrize("result", [None, FACTS[FACTS["is_dimensioned"]]])
+def test_nothing_found_is_tried_again(monkeypatch, result):
+    fetch, calls = counting_fetch(result)
+    monkeypatch.setattr(filings, "_fetch_latest_10k_facts", fetch)
+    filings.get_annual_eps("BRK-B")
+    filings.get_annual_eps("BRK-B")
+    assert calls == ["BRK-B", "BRK-B"]
+
+
+def test_cache_expires_after_24_hours(monkeypatch):
+    fetch, calls = counting_fetch(FACTS)
+    monkeypatch.setattr(filings, "_fetch_latest_10k_facts", fetch)
+    now = [1000.0]
+    monkeypatch.setattr(filings.time, "monotonic", lambda: now[0])
+    filings.get_annual_eps("RDDT")
+    now[0] += filings.EPS_CACHE_SECONDS - 1
+    filings.get_annual_eps("RDDT")
+    now[0] += 2
+    filings.get_annual_eps("RDDT")
+    assert calls == ["RDDT", "RDDT"]

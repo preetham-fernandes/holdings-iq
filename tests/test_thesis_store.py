@@ -28,6 +28,8 @@ def files(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "USER_DIR", tmp_path / "user")
     monkeypatch.setattr(store, "USER_PATH", tmp_path / "user" / "theses.json")
     monkeypatch.setattr(store, "load_portfolio", lambda: HELD)
+    # save_thesis runs validate_thesis, which checks tickers not in the portfolio online
+    monkeypatch.setattr(store, "check_ticker", fake_check(VALID))
     return tmp_path
 
 
@@ -222,8 +224,8 @@ def test_offline_error_comes_before_network(files, monkeypatch):
 
 
 @pytest.mark.parametrize("ticker, status, expected", [
-    ("NVDA", "purchased", "not in your portfolio"),
-    ("AAPL", "considering", "marked as considering"),
+    ("NVDA", "purchased", "isn't on your Portfolio page. Add it on the Portfolio page"),
+    ("AAPL", "considering", "marked as considering. If you bought it"),
 ])
 def test_status_mismatch_warns(files, monkeypatch, ticker, status, expected):
     monkeypatch.setattr(store, "check_ticker", fake_check(VALID))

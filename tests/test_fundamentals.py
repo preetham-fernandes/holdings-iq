@@ -53,7 +53,9 @@ def fake(monkeypatch):
 
 def test_result_shape_matches_contract(fake):
     result = fundamentals.get_fundamentals("aapl")
-    assert set(result) == {"ticker", "metrics", "fiscal_year_end", "source", "data_mode", "as_of"}
+    assert set(result) == {"ticker", "metrics", "notes", "fiscal_year_end", "source",
+                           "data_mode", "as_of"}
+    assert result["notes"] == {}                     # nothing missing, no fallback used
     assert list(result["metrics"]) == METRIC_NAMES
     assert result["ticker"] == "AAPL" and result["data_mode"] == "live"
     assert result["as_of"].endswith("+00:00")
@@ -188,3 +190,39 @@ def test_no_revenue_row_only_affects_revenue_metrics(fake):
     m = fundamentals.get_fundamentals("AAPL")["metrics"]
     assert m["revenue_growth"] is None and m["net_margin"] is None
     assert m["roe"] == pytest.approx(0.5)
+
+
+# --- notes: why a metric is None, or which fallback was used -----------------
+
+def test_notes_name_the_missing_data(fake):
+    fake["yf"] = (income(), balance(**{"Stockholders Equity": [np.nan] * 3}),
+                  quarterly((60.0, 50.0, 40.0)), 4000.0)
+    notes = fundamentals.get_fundamentals("AAPL")["notes"]
+    assert notes["roe"] == "Missing data: shareholders' equity."
+    assert notes["debt_to_equity"] == "Missing data: shareholders' equity."
+    assert notes["trailing_pe"] == "Missing data: net income for 4 complete quarters."
+    assert "net_margin" not in notes
+
+
+def test_notes_for_zero_denominator_and_missing_previous_year(fake):
+    gap = statement({"Total Revenue": [1000.0, 0.0],
+                     "Net Income Common Stockholders": [200.0, 100.0]}, [Y25, Y24])
+    fake["yf"] = (gap, balance(), quarterly(), 4000.0)
+    assert fundamentals.get_fundamentals("AAPL")["notes"]["revenue_growth"] == "Revenue last year is zero."
+    one_year = statement({"Total Revenue": [1000.0], "Net Income Common Stockholders": [200.0]}, [Y25])
+    fake["yf"] = (one_year, balance(), quarterly(), 4000.0)
+    fake["edgar"] = None
+    notes = fundamentals.get_fundamentals("AAPL")["notes"]
+    assert notes["revenue_growth"] == "Missing data: revenue last year."
+    assert notes["eps_growth"] == "Missing data: EPS last year."
+
+
+def test_notes_name_the_fallbacks_used(fake):
+    fake["yf"] = (income().rename(index={"Total Revenue": "Operating Revenue"}),
+                  balance(**{"Current Debt": [np.nan] * 3}), quarterly(), 4000.0)
+    fake["edgar"] = None
+    notes = fundamentals.get_fundamentals("RDDT")["notes"]
+    assert notes["revenue_growth"].startswith("Revenue from Operating Revenue")
+    assert notes["net_margin"].startswith("Revenue from Operating Revenue")
+    assert notes["eps_growth"].startswith("EPS estimated")
+    assert notes["debt_to_equity"].startswith("Debt from Total Debt")

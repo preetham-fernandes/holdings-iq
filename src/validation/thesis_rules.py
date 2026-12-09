@@ -34,6 +34,13 @@ def format_value(metric, value):
     return f"{shown:g}%" if is_percent(metric) else f"{shown:g}x"
 
 
+def format_actual(metric, value):
+    """A measured value, always with 2 decimals, e.g. '8.39%' or '38.42x'.
+    Display only: comparisons use the full value."""
+    shown = to_display(metric, value)
+    return f"{shown:.2f}%" if is_percent(metric) else f"{shown:.2f}x"
+
+
 def format_rule(rule):
     """Investor wording, e.g. 'Revenue growth > 5%' or 'Trailing P/E < 40x'."""
     metric = rule["metric"]
@@ -62,8 +69,11 @@ def _finite_number(value):
 
 def clean_rule(rule):
     """(clean Rule, None) if the rule is well formed, else (None, error message)."""
-    if not isinstance(rule, dict) or not {"metric", "operator", "value"} <= rule.keys():
+    if not isinstance(rule, dict):
         return None, "A rule needs a metric, an operator and a value."
+    missing = [field for field in ("metric", "operator", "value") if field not in rule]
+    if missing:
+        return None, "Fill in the " + " and the ".join(missing) + "."
     metric, operator = rule["metric"], rule["operator"]
     if not is_valid_metric(metric):
         return None, f"'{metric}' is not one of the supported metrics."
