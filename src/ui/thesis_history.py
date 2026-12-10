@@ -41,9 +41,11 @@ def _changes(previous, record):
 
 
 def render_history(records, ticker):
+    """Version history tab of the open thesis."""
     versions = sorted((r for r in records if r["ticker"] == ticker), key=lambda r: r["version"])
-    with st.expander(f"Version history ({len(versions)})"):
-        for previous, record in reversed(list(zip([None] + versions[:-1], versions))):
+    st.caption(f"{len(versions)} saved version{'s' if len(versions) != 1 else ''}, newest first.")
+    for previous, record in reversed(list(zip([None] + versions[:-1], versions))):
+        with st.container(border=True):
             st.markdown(f"**v{record['version']} · {_changes(previous, record)}**")
             st.caption(f"{record['status'].capitalize()} · {when(record['created'], True)}")
             st.write(record["text"])

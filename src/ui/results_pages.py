@@ -13,6 +13,7 @@ from src.analysis.rule_checker import (
     RESULT_NOT_MONITORED, RESULT_PARTIAL, RESULT_PASS, RESULT_REVIEW, RESULT_UNAVAILABLE,
     check_rules, describe_row, overall_result)
 from src.data_sources.fundamentals import get_fundamentals
+from src.ui import events_panel
 
 CACHE_SECONDS = 3600
 RETRY_FAILED_AFTER = 300
@@ -68,6 +69,7 @@ def refresh():
     _cached_fundamentals.clear()
     st.session_state[FAILED_KEY] = {}
     st.session_state[FETCHED_KEY] = {}
+    events_panel.refresh()
 
 
 def check_thesis(record):
@@ -121,33 +123,41 @@ def render_alerts(labels):
 
 def render_refresh_row():
     checked = st.session_state.get(CHECKED_KEY)
-    st.caption(f"Rules checked at {checked}. Figures are kept for 1 hour, EPS from annual "
-               "reports for 24 hours." if checked else "Rules not checked yet.")
-    if st.button("Refresh now", help="Fetch the latest Yahoo Finance figures again for every "
-                                     "thesis. EPS from annual reports is kept for 24 hours."):
+    st.caption(f"Rules checked at {checked}. Figures and event dates are kept for 1 hour, "
+               "SEC filings for 6 hours, EPS from annual reports for 24 hours."
+               if checked else "Rules not checked yet.")
+    if st.button("Refresh now", help="Fetch the latest Yahoo Finance figures, event dates and "
+                                     "SEC filings again. EPS from annual reports is kept for "
+                                     "24 hours."):
         refresh()
         st.rerun()
 
 
-def render_rule_check(record):
-    """Expander under the open thesis: one line per rule, with the reason for any n/a."""
+def checked(record):
+    """(table, fundamentals) for the open thesis, with a spinner only when fetching."""
     if needs_fetch(record):
         with st.spinner(f"Checking {record['ticker']}..."):
-            table, data = check_thesis(record)
-    else:
-        table, data = check_thesis(record)
+            return check_thesis(record)
+    return check_thesis(record)
+
+
+def render_rule_check(record, result=None):
+    """Rule check tab of the open thesis: one line per rule, with the reason for any n/a.
+    result is (table, fundamentals) from checked(); returns the result label."""
+    table, data = result if result is not None else checked(record)
     label = overall_result(table)
-    with st.expander(f"Rule check: :{COLOURS[label]}[{label}]", expanded=label == RESULT_REVIEW):
-        st.caption("Checks the latest saved version of this thesis.")
-        if label == RESULT_NOT_MONITORED:
-            st.write("This thesis has no rules, so nothing is checked.")
-            return
-        if table is None:
-            st.write(f"Could not get the latest figures for {record['ticker']}. "
-                     "Try 'Refresh now' at the bottom of the page.")
-            return
-        for row in table:
-            st.markdown(f"- :{STATUS_COLOURS[row['status']]}[{describe_row(row)}]")
-        st.caption(f"Annual figures for the year ending {data['fiscal_year_end']} · "
-                   f"source: {data['source']} · {data['data_mode']} data "
-                   f"retrieved {data['as_of'][:16].replace('T', ' ')} UTC")
+    st.markdown(f"**Result:** :{COLOURS[label]}-badge[{label}]")
+    st.caption("Checks the latest saved version of this thesis.")
+    if label == RESULT_NOT_MONITORED:
+        st.write("This thesis has no rules, so nothing is checked.")
+        return label
+    if table is None:
+        st.write(f"Could not get the latest figures for {record['ticker']}. "
+                 "Try 'Refresh now' at the bottom of the page.")
+        return label
+    st.markdown("\n".join(f"- :{STATUS_COLOURS[row['status']]}[{describe_row(row)}]"
+                          for row in table))
+    st.caption(f"Annual figures for the year ending {data['fiscal_year_end']} · "
+               f"source: {data['source']} · {data['data_mode']} data "
+               f"retrieved {data['as_of'][:16].replace('T', ' ')} UTC")
+    return label

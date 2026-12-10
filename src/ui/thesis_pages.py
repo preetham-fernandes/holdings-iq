@@ -2,7 +2,8 @@
 all theses with their results, and clear/reset.
 
 Rules are entered by hand for now. Converting the thesis text into rules with Gemini
-(thesis_to_rules) is added in a later stage.
+(thesis_to_rules) is added in a later stage. Earnings, dividends and SEC filings are in
+events_panel.py.
 """
 import math
 
@@ -14,10 +15,14 @@ from src.storage.portfolio_store import load_portfolio
 from src.storage.thesis_store import (
     clear_theses, load_theses, reset_theses_to_demo, save_thesis, status_mismatch,
     validate_thesis)
-from src.ui.results_pages import (
-    check_all, render_alerts, render_refresh_row, render_rule_check, result_label)
-from src.ui.thesis_history import render_history, rules_text, when
-from src.ui.thesis_help import position, render_rules_guide, render_status_mismatch
+from src.analysis.event_calcs import next_event, today_utc
+from src.analysis.rule_checker import overall_result
+from src.ui import events_panel
+from src.ui.events_tab import render_events_tab
+from src.ui.results_pages import COLOURS, checked, render_rule_check
+from src.ui.thesis_history import render_history, when
+from src.ui.thesis_help import render_rules_guide, render_status_mismatch
+from src.ui.thesis_overview import ANCHOR as OVERVIEW_ANCHOR, render_overview
 from src.validation.thesis_rules import (
     STATUSES, from_display, is_percent, to_display)
 from src.validation.tickers import normalise_ticker
@@ -28,7 +33,11 @@ SELECT_KEY = "thesis_select"
 PENDING_KEY = "thesis_pending_select"
 NEW = "+ New thesis"
 NOT_SAVED = " Nothing was saved."
-LAST_RESULTS_KEY = "last_rule_results"   # shown greyed out while rules are re-checked
+TAB_KEY = "thesis_tab"
+TABS = ["Thesis", "Rule check", "Events and filings", "Version history"]
+TOP_ANCHOR = "investment-theses"
+EVENTS_PLACEHOLDER_HEIGHT = 600
+SMOOTH_SCROLL = "<style>[data-testid='stMain'] { scroll-behavior: smooth; }</style>"
 COLUMNS = ["Metric", "Operator", "Value"]
 # Editor labels carry the unit the user types in, e.g. "Revenue growth (%)".
 METRIC_OPTION = {m: f"{METRICS[m]['label']} ({'%' if is_percent(m) else 'x'})"
@@ -175,44 +184,6 @@ def render_editor(current, latest):
         _save(draft, current, latest)
 
 
-# --- history and overview ---------------------------------------------------
-
-def render_overview(latest, held):
-    st.subheader("All theses")
-    if not latest:
-        st.info("You have no theses yet. Choose '+ New thesis' above to write one.")
-        return
-    alert_slot, table_slot, bar_slot = st.empty(), st.empty(), st.empty()
-
-    previous = st.session_state.get(LAST_RESULTS_KEY, {})
-    with alert_slot.container():   # previous alerts stay up while rules are re-checked
-        render_alerts({t: label for t, label in previous.items() if t in latest})
-
-    def draw(results):
-        """Redraw the table. Rows not re-checked yet keep their previous result, greyed out."""
-        rows = [{"Ticker": ticker,
-                 "Result": (result_label(results[ticker]) if ticker in results
-                            else previous.get(ticker, "Checking...")),
-                 "Position": position(r, held), "Rules": rules_text(r["rules"]),
-                 "Updated": f"v{r['version']} · {when(r['created'])}"}
-                for ticker, r in latest.items()]
-        pending = pd.Series([ticker not in results for ticker in latest])
-        table = pd.DataFrame(rows).style.apply(
-            lambda row: ["color: #9aa0a6" if pending[row.name] else ""] * len(row), axis=1)
-        table_slot.dataframe(table, hide_index=True, column_config={
-            "Position": st.column_config.TextColumn(width="medium")})
-
-    results = check_all(latest, bar_slot, on_progress=draw)
-    labels = {t: result_label(r) for t, r in results.items()}
-    st.session_state[LAST_RESULTS_KEY] = labels
-    if labels != previous:
-        with alert_slot.container():
-            render_alerts(labels)
-    st.caption("Position compares the status you chose with your portfolio. "
-               "Open a thesis above to see each rule's result.")
-    render_refresh_row()
-
-
 # --- clear and reset ----------------------------------------------------------
 
 def _clear():
@@ -242,8 +213,40 @@ def render_manage_theses():
                          disabled=not confirmed)
 
 
+def _summary(current):
+    """One line above the tabs: rule check result and next event of the open thesis."""
+    result = checked(current)
+    label = overall_result(result[0])
+    event = next_event(events_panel.events_for("actions", current["ticker"]), today_utc())
+    st.markdown(f"**{current['ticker']}** · Rule check :{COLOURS[label]}-badge[{label}]"
+                + (f" · Next: {event['text']}" if event else ""))
+    return result, label
+
+
+def render_open_thesis(current, records, latest):
+    """Tabs for the open thesis. The Events tab only loads when it is open, because SEC
+    filings can take a while; the other tabs always run, so unsaved edits in the form are
+    kept when switching tabs."""
+    result, label = _summary(current)
+    thesis_tab, check_tab, events_tab, history_tab = st.tabs(
+        TABS, key=TAB_KEY, on_change="rerun")
+    with thesis_tab:
+        render_editor(current, latest)
+    with check_tab:
+        render_rule_check(current, result)
+    with events_tab:
+        if events_tab.open:
+            render_events_tab(current, label)
+        else:   # keeps the tab's height, so "All theses" does not flash up when it opens
+            with st.container(height=EVENTS_PLACEHOLDER_HEIGHT, border=False):
+                st.caption(f"Loading events and filings for {current['ticker']}...")
+    with history_tab:
+        render_history(records, current["ticker"])
+
+
 def render_thesis_page():
-    st.subheader("Investment theses")
+    st.html(SMOOTH_SCROLL)   # "Jump to all theses" and "Back to top" glide instead of jumping
+    st.subheader("Investment theses", anchor=TOP_ANCHOR)
     # Fixed slots keep the page layout the same on every run, so Streamlit updates the
     # table in place instead of showing the previous run's table as a second copy.
     with st.empty().container():
@@ -258,12 +261,14 @@ def render_thesis_page():
     holdings = load_portfolio()
     held = {h["ticker"] for h in holdings} if holdings is not None else None
     current = render_selector(latest)
+    st.caption(f"[Jump to all theses ↓](#{OVERVIEW_ANCHOR})")
     with st.empty().container():
         if current is not None:
             render_status_mismatch(current, held)
-    render_editor(current, latest)
-    if current is not None:
-        render_rule_check(current)
-        render_history(records, current["ticker"])
+    if current is None:
+        render_editor(None, latest)
+    else:
+        render_open_thesis(current, records, latest)
     render_overview(latest, held)
     render_manage_theses()
+    st.caption(f"[↑ Back to top](#{TOP_ANCHOR})")

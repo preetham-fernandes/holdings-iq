@@ -12,7 +12,7 @@ Purpose: the agreed names, shapes and rules for data passing between files. Task
 - Python version: 3.14.x.
 
 ## 2. Data provenance fields
-Every data result (price, fundamentals, earnings) carries these three fields:
+Every data result (price, fundamentals, earnings, corporate actions, company filings) carries these three fields:
 - `source`: where the data came from (for example the library or provider name).
 - `data_mode`: `"live"` or `"fallback"`.
 - `as_of`: the timestamp the data represents, not merely when the code retrieved it. For fallback data, `as_of` keeps the original timestamp of the saved response.
@@ -100,8 +100,32 @@ Display: users see and type decimal metrics as percentages (15 means 0.15) and r
 - `as_of` is when the market cap used for `trailing_pe` was retrieved (UTC), since that is the newest data in the result. `fiscal_year_end` is the date of the annual statements.
 
 **Earnings result**
-`{"ticker": str, "upcoming": {"date": str, "eps_estimate": float | None} | None, "history": [{"date": str, "eps_estimate": float | None, "eps_actual": float | None, "surprise": float | None}], "source": str, "data_mode": str, "as_of": str}`
-- `history` contains the last 8 reported quarters by default (about two years), so the latest result can be compared with the same quarter a year earlier.
+`{"ticker": str, "upcoming": {"date": str, "time": str | None, "confirmed": bool | None, "eps_estimate": float | None} | None, "history": [{"date": str, "eps_estimate": float | None, "eps_actual": float | None, "surprise": float | None}], "source": str, "data_mode": str, "as_of": str}`
+- `history` contains the last 8 reported quarters by default (about two years), newest first, so the latest result can be compared with the same quarter a year earlier. Only quarters with a reported EPS are included.
+- `surprise` is Yahoo's `Surprise(%)` divided by 100 (actual minus estimate, relative to the estimate).
+- Earnings dates are the calendar day in New York (where US shares trade). `time` is the announcement moment in UTC.
+- `upcoming` comes from Yahoo's quote info (`earningsTimestampStart`) when that day is today or later, otherwise from the next unreported row of `get_earnings_dates`. `confirmed` is `True` when Yahoo marks the date as no longer an estimate (`isEarningsDateEstimate` is false), `False` when it is an estimate or a date range, and `None` when Yahoo does not say (for example when the date came from `get_earnings_dates`).
+- `None` when there is neither an upcoming date nor a reported quarter.
+
+**Corporate actions result**
+`{"ticker": str, "earnings": Earnings result | None, "dividend": {"amount": float | None, "previous_amount": float | None, "change": "raised" | "cut" | "same" | None, "ex_date": str | None, "pay_date": str | None} | None, "split": {"date": str, "ratio": str} | None, "source": "yfinance", "data_mode": str, "as_of": str}`
+- `amount` and `previous_amount` are the last two dividends per share in the last 2 years (by ex-date). `change` compares them and is `None` with fewer than two.
+- `ex_date` and `pay_date` are the latest announced dates in Yahoo's quote info and can be past or future. Dividend dates are calendar days (Yahoo stamps them at midnight UTC).
+- `dividend` is `None` when there was no dividend in the last 2 years and no dividend date in the last year.
+- `split` is the latest split in the last 365 days, `ratio` written as "10-for-1" (a reverse split: "1-for-4").
+- The whole result is `None` only when Yahoo returned nothing at all (no quote info and no or empty earnings and actions tables, e.g. an unknown symbol). Quote info fields that are `None` are dropped first: for an unknown symbol yfinance still returns `{"trailingPegRatio": None}`.
+
+**Company filings result**
+`{"ticker": str, "filings": [{"date": str, "form": str, "labels": [str], "url": str}], "buyback": {"date": str, "text": str, "url": str} | None, "source": "SEC EDGAR", "data_mode": str, "as_of": str}`
+- Filings of the last 365 days, newest first, at most 10, of the forms in `config/filing_items.py` (8-K, DEF 14A, SC TO-I, NT 10-K, NT 10-Q, and their amendments). Not included: 424B prospectus supplements, S-3 and S-8 registrations (banks file thousands of structured-note supplements a year), Form 4 insider trades, and Schedule 13D (EDGAR lists a 13D both under the company it is about and under the investor that filed it, e.g. Berkshire Hathaway's own stakes, so the label would be wrong for one of them).
+- `labels`: one plain-English label per 8-K item code (item 9.01, the exhibit list, is skipped; an unknown code is "Other company event"), or one label for the form. An amendment adds "(amended)". `url` is the filing's index page on sec.gov.
+- `buyback`: a sentence from the press release (exhibits 99.x) of the newest 8-Ks with item 2.02, 7.01 or 8.01 (at most two are opened) that contains a buyback word ("repurchase", "buyback"), an action word ("repurchased", "authorized", "announced", "approved", "program", "returned") and an amount ("$100 million", "670 thousand shares"), skipping lines of financial tables (numbers in brackets) the start of a table ("(In millions)", or three numbers in a row such as "2026 2025 2024"), and footnotes about tables or shares withheld for employee taxes ("withheld", "excludes", "above table", "settle"). Within a press release, a sentence about shares actually bought back ("repurchased", "bought back", "returned") is preferred over one about a plan. A sentence that runs on into a heading or table is cut after the amount where it spills over (an amount followed straight away by a digit or by two capitalised words), or after its last amount if it has no full stop; one longer than 260 characters is cut around the buyback words. Keyword search, so it is shown as "mentioned", not confirmed.
+- `filings` is `[]` when EDGAR answered and there were no such filings. The result is `None` without `EDGAR_IDENTITY` in `.env` or when EDGAR fails.
+
+**Next event** (text shown in the All theses table)
+- The nearest of these that is today or later: the upcoming earnings date, the ex-dividend date and the dividend payment date. Filings are past events, so they are not included.
+- Text: "Earnings 28 Jan 2027, in 49 days (expected)", "Dividend payment 15 Dec, in 5 days". The year is shown when it is not the current year. "(confirmed)" / "(expected)" follow `confirmed`; nothing is added when it is `None`.
+- "No date announced" when Yahoo answered but no date is today or later; "Not available" when the fetch failed.
 
 **Rule check result**
 A table with one row per rule: `metric`, `operator`, `target`, `actual`, `status`, `note`.
@@ -125,6 +149,8 @@ A table with one row per rule: `metric`, `operator`, `target`, `actual`, `status
 | `get_fundamentals(ticker)` | str | Fundamentals result or None |
 | `get_annual_eps(ticker)` | str | {kind, eps, eps_previous, fiscal_year_end} from the latest 10-K, or None |
 | `get_earnings(ticker)` | str | Earnings result or None |
+| `get_corporate_actions(ticker)` | str | Corporate actions result or None |
+| `get_company_filings(ticker)` | str | Company filings result or None |
 | `check_rules(rules, fundamentals)` | list of Rule, Fundamentals result | rule check table, or None |
 | `has_breach(table)` | rule check table | bool |
 | `overall_result(table)` | rule check table or None | result label str |
@@ -153,6 +179,10 @@ A table with one row per rule: `metric`, `operator`, `target`, `actual`, `status
 | `src/data_sources/filings.py` | `annual_eps_facts` | Consolidated annual EPS facts from a 10-K |
 | `src/validation/thesis_rules.py` | `clean_status`, `clean_text`, `clean_rule`, `find_contradiction`, `rule_warnings` | The section 6a validity rules |
 | `src/validation/thesis_rules.py` | `is_percent`, `to_display`, `from_display`, `format_value`, `format_actual`, `format_rule` | Units and wording shown to users (section 6a display, section 10) |
+| `src/analysis/event_calcs.py` | `market_day`, `utc_day`, `utc_time`, `earnings_history`, `upcoming_earnings`, `dividend_summary`, `split_ratio`, `recent_split`, `upcoming_events`, `next_event`, `short_date`, `days_until`, `confirmation_tag`, `filing_labels`, `buyback_sentence` | The section 8 earnings, corporate actions and filings rules |
+| `src/ui/calendar_links.py` | `google_link`, `outlook_link`, `ics_text`, `ics_calendar` | "Add to calendar" links and .ics files (section 11) |
+| `src/ui/events_tab.py` | `calendar_event` | Title and text of the calendar event for one coming-up event (section 11) |
+| `config/filing_items.py` | `FILING_FORMS`, `FORM_LABELS`, `ITEM_LABELS` | Which SEC forms are fetched and their labels (single source, like `metrics.py`) |
 
 ## 10. Rule checking in the app
 - The Thesis page checks the latest saved version of every thesis each time it opens, one ticker at a time from the top of the list. Theses without rules are not fetched. The progress bar, the spinner and the "Rules checked at" time only change when something has to be fetched, so other clicks (which rerun the page) do not show them.
@@ -161,4 +191,22 @@ A table with one row per rule: `metric`, `operator`, `target`, `actual`, `status
 - The "All theses" table is shown straight away and each row's result fills in as its check finishes. Until then a row shows its result from the previous check in grey, or "Checking..." if it has none. The alerts above the table also stay up from the previous check and only change when a result changes. It shows one result label per thesis (section 8). An alert lists every thesis that needs review.
 - Measured values are shown with 2 decimals (8.39%, 38.42x); rule thresholds are shown as typed. Comparisons always use the full value.
 - Position: Held (purchased, on the Portfolio page), Watchlist (considering, not on it), "⚠ Not on Portfolio page" (purchased, not on it) and "⚠ Already on Portfolio page" (considering, on it). For the last two, the open thesis shows a warning above its form saying how to fix it (`status_mismatch`).
-- The open thesis has a "Rule check" panel with one line per rule (`describe_row`), including the reason for any `n/a`, and the fiscal year, source, data mode and retrieval time of the figures.
+- The open thesis has a "Rule check" tab with the result badge and one line per rule (`describe_row`), including the reason for any `n/a`, and the fiscal year, source, data mode and retrieval time of the figures.
+- The "All theses" table has a "Next event" column (section 8). It fills in row by row after the rule checks, the same way, and shows the previous value in grey until then.
+
+## 11. Corporate events in the app
+- Earnings, dividends and splits (`get_corporate_actions`) are cached for 1 hour with `st.cache_data` in `src/ui/events_panel.py`; SEC filings (`get_company_filings`) for 6 hours. A failed fetch is not cached; it is retried after 5 minutes or on "Refresh now", which clears both caches.
+- For companies whose EDGAR history is split into pages (large banks), only the pages that reach back one year are downloaded; for JPM this took 0.2 to 32 seconds in the 10 Dec tests, so the spinner says the first load can take up to 30 seconds.
+
+**Open thesis layout**
+- Above the tabs, one line: ticker, rule check result badge and the Next event, e.g. "**MSFT** · Rule check [Pass] · Next: Earnings 27 Jan 2027, in 48 days (expected)".
+- Tabs: Thesis (the form), Rule check, Events and filings, Version history. The selected tab is kept when another thesis is opened. Only the Events tab is lazy (it runs only while it is selected), so SEC filings are fetched only when someone opens it; while it is not selected it holds an empty 600-pixel placeholder, so the "All theses" section does not flash up when the tab is opened. The other tabs always run, so unsaved edits in the form survive switching tabs.
+- Page navigation: "Jump to all theses ↓" under the thesis selector and "↑ Back to top" at the bottom of the page (in-page anchors `all-theses` and `investment-theses`), with smooth scrolling (CSS `scroll-behavior: smooth` on the main area).
+- The three sections of the Events tab have a title slightly larger than body text with a line under it (`_heading`), not a Markdown heading, to keep the spacing small.
+
+**Events and filings tab**
+- **Coming up**: up to 5 events that are today or later, soonest first (`upcoming_events`): earnings, ex-dividend date and dividend payment date (Yahoo gives no other future corporate dates). Each line shows the weekday, the date with the year and the days left; earnings carry a "Confirmed" or "Expected, not confirmed" badge and the EPS estimate; the ex-dividend date says "Own the shares before this day to receive the next dividend". "No earnings or dividend dates announced yet." when there are none.
+- Each coming-up event has a "Calendar" menu: Google Calendar link, Outlook on the web link (Microsoft 365) and an `.ics` file (Apple Calendar, Outlook app and others) with a reminder one day before. With two or more events, "Add all N to calendar (.ics)" downloads one file with all of them. A confirmed earnings date is a one-hour event at the announced time; every other event is all-day. Event text (`calendar_event`): earnings say whether the date is confirmed or may still move and the thesis result when it was added; dividend events give the last dividend per share.
+- **Recent activity**: last results against the estimate (green "Beat" / red "Missed" badge), last dividend per share with a "Raised from" / "Cut from" / "Same as" badge and its ex-dividend and payment dates that have passed, any split in the last 12 months, and a buyback sentence ("Mentioned, not confirmed") with a link to the filing. A dividend whose ex-date has passed but whose payment date has not appears in both parts.
+- **SEC filings, last 12 months**: newest first, the newest 5 shown and the rest under "N older filings". Filings are always past events.
+- All dates show the year ("9 Nov 2026"). One caption at the end gives the sources and retrieval times.
