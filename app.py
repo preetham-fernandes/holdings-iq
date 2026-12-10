@@ -6,6 +6,8 @@ import streamlit as st
 from src.storage.portfolio_store import initialize_portfolio
 from src.storage.thesis_store import initialize_theses
 from src.ui.input_pages import render_portfolio_page
+from src.ui import sidebar_alerts
+from src.ui.sidebar_alerts import PAGE_KEY
 from src.ui.thesis_pages import render_thesis_page
 
 logging.basicConfig(
@@ -18,20 +20,23 @@ PAGES = {"Portfolio": render_portfolio_page, "Thesis": render_thesis_page}
 
 
 def render_sidebar():
-    """App name, navigation and informational (non-blocking) system status."""
+    """App name, navigation, a slot for alerts (filled after the page) and informational
+    (non-blocking) system status. The radio has a key so the alerts can switch pages."""
     st.sidebar.title("HoldingsIQ")
-    page = st.sidebar.radio("Navigation", list(PAGES))
+    page = st.sidebar.radio("Navigation", list(PAGES), key=PAGE_KEY)
+    st.sidebar.divider()
+    alerts_slot = st.sidebar.empty()
     st.sidebar.divider()
     st.sidebar.subheader("System status")
     st.sidebar.write("Storage: local JSON files")
     st.sidebar.write("Gemini API key: not checked")
     st.sidebar.write("Gemini API key: " + ("configured" if gemini_key_present() else "missing"))
-    return page
+    return page, alerts_slot
 
 
 def main():
     st.set_page_config(page_title="HoldingsIQ")
-    page = render_sidebar()
+    page, alerts_slot = render_sidebar()
     if not initialize_portfolio():
         st.error("HoldingsIQ could not prepare your portfolio file. "
                  "Check the terminal log for details.")
@@ -42,7 +47,13 @@ def main():
         st.stop()
     st.title("HoldingsIQ")
     st.caption("Stay invested. Stay informed.")
-    PAGES[page]()
+    if sidebar_alerts.ready():     # all cached: draw now, so the alerts do not blink
+        sidebar_alerts.render_sidebar_alerts(alerts_slot, page)
+        PAGES[page]()
+    else:                          # something to fetch: the page first, then the alerts
+        sidebar_alerts.render_waiting(alerts_slot)
+        PAGES[page]()
+        sidebar_alerts.render_sidebar_alerts(alerts_slot, page)
 
 
 main()

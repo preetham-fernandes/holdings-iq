@@ -40,6 +40,7 @@ def test_filings_result(fake):
     assert [f["labels"] for f in result["filings"]] == [
         ["Private share sale"], ["Results announced"], ["Proxy filed: annual meeting coming"]]
     assert result["filings"][0] == {"date": "2026-12-09", "form": "8-K",
+                                    "items": ["3.02", "9.01"],
                                     "labels": ["Private share sale"],
                                     "url": "https://www.sec.gov/2026-12-09-index.html"}
     assert result["buyback"] == {"date": "2026-10-29", "url": "https://www.sec.gov/2026-10-29-index.html",

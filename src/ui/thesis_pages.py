@@ -13,8 +13,9 @@ import streamlit as st
 from config.metrics import ALLOWED_OPERATORS, METRIC_NAMES, METRICS
 from src.storage.portfolio_store import load_portfolio
 from src.storage.thesis_store import (
-    clear_theses, load_theses, reset_theses_to_demo, save_thesis, status_mismatch,
-    validate_thesis)
+    clear_theses, latest_by_ticker, load_theses, reset_theses_to_demo, save_thesis,
+    status_mismatch, validate_thesis)
+from src.analysis.alerts import earnings_soon, earnings_text, filing_text, important_filings
 from src.analysis.event_calcs import next_event, today_utc
 from src.analysis.rule_checker import overall_result
 from src.ui import events_panel
@@ -53,14 +54,6 @@ def _flash(*messages):
 def _show_flash():
     for kind, text in st.session_state.pop(FLASH_KEY, []):
         getattr(st, kind)(text)
-
-
-def _latest_by_ticker(records):
-    latest = {}
-    for record in records:
-        if record["ticker"] not in latest or record["version"] > latest[record["ticker"]]["version"]:
-            latest[record["ticker"]] = record
-    return dict(sorted(latest.items()))
 
 
 # --- choosing and editing a thesis -----------------------------------------
@@ -214,12 +207,27 @@ def render_manage_theses():
 
 
 def _summary(current):
-    """One line above the tabs: rule check result and next event of the open thesis."""
+    """One line above the tabs: rule check result, next event, and alert badges for
+    earnings within 30 days and important SEC filings of the last 30 days (the filings
+    badge only once filings are kept, so this line never waits for SEC EDGAR)."""
+    ticker, today = current["ticker"], today_utc()
     result = checked(current)
     label = overall_result(result[0])
-    event = next_event(events_panel.events_for("actions", current["ticker"]), today_utc())
-    st.markdown(f"**{current['ticker']}** · Rule check :{COLOURS[label]}-badge[{label}]"
-                + (f" · Next: {event['text']}" if event else ""))
+    actions = events_panel.events_for("actions", ticker)
+    event = next_event(actions, today)
+    line = f"**{ticker}** · Rule check :{COLOURS[label]}-badge[{label}]"
+    line += f" · Next: {event['text']}" if event else ""
+    badges = []
+    soon = earnings_soon(actions, today)
+    if soon:
+        badges.append(f":orange-badge[{earnings_text(soon, today)}: review before the results]")
+    found = important_filings(events_panel.cached_only("filings", ticker), today)
+    if found:
+        more = f" +{len(found) - 1} more" if len(found) > 1 else ""
+        badges.append(f":blue-badge[New filing: {filing_text(found[0], today)}{more}]")
+    if badges:
+        line += "  \n" + " ".join(badges)
+    st.markdown(line)
     return result, label
 
 
@@ -257,7 +265,7 @@ def render_thesis_page():
                  "theses' below to restore them.")
         render_manage_theses()
         return
-    latest = _latest_by_ticker(records)
+    latest = latest_by_ticker(records)
     holdings = load_portfolio()
     held = {h["ticker"] for h in holdings} if holdings is not None else None
     current = render_selector(latest)

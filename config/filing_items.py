@@ -48,3 +48,10 @@ OTHER_EVENT = "Other company event"
 
 # 8-K items whose press release is searched for buyback sentences.
 BUYBACK_ITEMS = {"2.02", "7.01", "8.01"}
+
+# Filings flagged as alerts (CONTRACT section 12): events that can change a thesis.
+# Not flagged: results (2.02), leadership changes (5.02), bylaws (5.03), vote results (5.07),
+# other announcements (7.01, 8.01) and proxies, which every company files routinely.
+ALERT_ITEMS = {"1.01", "1.02", "1.03", "2.01", "2.03", "2.04", "2.05", "2.06", "3.01", "3.02",
+               "3.03", "4.01", "4.02", "5.01"}
+ALERT_FORMS = {"SC TO-I", "NT 10-K", "NT 10-Q"}

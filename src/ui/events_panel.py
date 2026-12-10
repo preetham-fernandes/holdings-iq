@@ -3,8 +3,8 @@
 
 Earnings, dividends and splits come from yfinance and are cached for 1 hour; SEC filings
 for 6 hours. A failed fetch is not cached and is retried after 5 minutes or on
-"Refresh now". Filings are only fetched when the Events tab is open, because a bank's
-filing list can take a while (see company_filings.py).
+"Refresh now". Filings are loaded for every thesis after the All theses table has its
+results and dates (they are the slowest, see company_filings.py).
 """
 import time
 
@@ -81,20 +81,41 @@ def refresh():
     st.session_state[FETCHED_KEY] = {}
 
 
-def load_next_events(tickers, bar_slot, on_progress=None):
-    """{ticker: Next event text}, filled one ticker at a time like check_all. The progress
-    bar only shows when something has to be fetched."""
+def cached_only(kind, ticker):
+    """The result if it is already kept (no download), else None. For the summary line,
+    which must not wait for SEC EDGAR."""
+    return None if needs_fetch(kind, ticker) else events_for(kind, ticker)
+
+
+def load_all(kind, tickers, bar_slot, on_progress=None):
+    """{ticker: result or None}, one ticker at a time like check_all. The progress bar only
+    shows when something has to be fetched."""
     results = {}
-    fetching = any(needs_fetch("actions", t) for t in tickers)
+    fetching = any(needs_fetch(kind, t) for t in tickers)
+    what = "events" if kind == "actions" else "SEC filings"
     for number, ticker in enumerate(tickers, start=1):
         if fetching:
             bar_slot.progress((number - 1) / len(tickers),
-                              text=f"Loading events: {ticker} ({number} of {len(tickers)})")
-        actions = events_for("actions", ticker)
-        event = next_event(actions, today_utc())
-        results[ticker] = event["text"] if event else NO_DATE if actions else NOT_AVAILABLE
+                              text=f"Loading {what}: {ticker} ({number} of {len(tickers)})")
+        results[ticker] = events_for(kind, ticker)
         if on_progress:
             on_progress(results)
     bar_slot.empty()
-    st.session_state[LAST_NEXT_KEY] = dict(results)
     return results
+
+
+def next_event_text(actions):
+    """Text of the Next event column (CONTRACT section 8)."""
+    event = next_event(actions, today_utc())
+    return event["text"] if event else NO_DATE if actions else NOT_AVAILABLE
+
+
+def load_next_events(tickers, bar_slot, on_progress=None):
+    """{ticker: Next event text}, filled one ticker at a time."""
+    def progress(results):
+        if on_progress:
+            on_progress({t: next_event_text(a) for t, a in results.items()})
+    texts = {t: next_event_text(a) for t, a in load_all("actions", tickers, bar_slot,
+                                                       progress).items()}
+    st.session_state[LAST_NEXT_KEY] = dict(texts)
+    return texts

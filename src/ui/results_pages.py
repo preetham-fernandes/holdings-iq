@@ -12,6 +12,7 @@ import streamlit as st
 from src.analysis.rule_checker import (
     RESULT_NOT_MONITORED, RESULT_PARTIAL, RESULT_PASS, RESULT_REVIEW, RESULT_UNAVAILABLE,
     check_rules, describe_row, overall_result)
+from src.analysis.alerts import breached_rules
 from src.data_sources.fundamentals import get_fundamentals
 from src.ui import events_panel
 
@@ -109,16 +110,25 @@ def result_label(result):
     return overall_result(result[0])
 
 
-def render_alerts(labels):
-    """Alerts from {ticker: result label}."""
+def broken_rules(checks):
+    """{ticker: ["Revenue growth > 20%", ...]} of breached rules from check_all results."""
+    return {t: breached_rules(result[0]) for t, result in checks.items()}
+
+
+def render_alerts(labels, broken=None):
+    """Alerts from {ticker: result label}, one ticker per line, each naming the rules that
+    no longer hold when broken ({ticker: [rule]}, from broken_rules) is given."""
     review = [t for t, label in labels.items() if label == RESULT_REVIEW]
     unavailable = [t for t, label in labels.items() if label == RESULT_UNAVAILABLE]
     if review:
-        st.error(f"Review your thesis: {', '.join(review)}. Open a thesis above to see "
-                 "which rules no longer hold.")
+        lines = []
+        for ticker in review:
+            rules = (broken or {}).get(ticker)
+            lines.append(f"- **{ticker}**" + (f": {', '.join(rules)}" if rules else ""))
+        st.error("**Review your thesis.** These rules no longer hold:\n" + "\n".join(lines))
     if unavailable:
-        st.warning(f"No figures for {', '.join(unavailable)} right now, so their rules were "
-                   "not checked. Try 'Refresh now' later.")
+        st.warning("**No figures right now**, so these rules were not checked. Try 'Refresh "
+                   "now' later.\n" + "\n".join(f"- **{t}**" for t in unavailable))
 
 
 def render_refresh_row():

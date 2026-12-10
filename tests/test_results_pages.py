@@ -31,12 +31,13 @@ EVENTS = {
     "KO": {"earnings": None, "split": None,
            "dividend": {"amount": 0.51, "previous_amount": 0.51, "change": "same",
                         "ex_date": "2026-12-01", "pay_date": "2026-12-15"}},
-    "JPM": {"earnings": {"upcoming": {"date": "2027-01-14", "time": "2027-01-14T13:30:00+00:00",
+    "JPM": {"earnings": {"upcoming": {"date": "2027-01-05", "time": "2027-01-05T13:30:00+00:00",
                                       "confirmed": True, "eps_estimate": None}, "history": []},
             "dividend": None, "split": None},
     "RIVN": {"earnings": None, "dividend": None, "split": None},
 }
-FILINGS = {"RIVN": [{"date": "2026-12-09", "form": "8-K", "labels": ["Private share sale"],
+FILINGS = {"RIVN": [{"date": "2026-12-09", "form": "8-K", "items": ["3.02", "9.01"],
+                     "labels": ["Private share sale"],
                      "url": "https://www.sec.gov/rivn-index.html"}]}
 
 
@@ -168,19 +169,65 @@ def test_next_event_column(app):
     at, _ = app
     assert not at.exception
     assert result_of(at, "AAPL", "Next event") == "Earnings 28 Jan 2027, in 49 days (expected)"
-    assert result_of(at, "JPM", "Next event") == "Earnings 14 Jan 2027, in 35 days (confirmed)"
+    assert result_of(at, "JPM", "Next event") == "Earnings 5 Jan 2027, in 26 days (confirmed)"
     assert result_of(at, "KO", "Next event") == "Dividend payment 15 Dec, in 5 days"
     assert result_of(at, "RIVN", "Next event") == "No date announced"
     assert result_of(at, "MSFT", "Next event") == "Not available"
 
 
-def test_filings_are_only_fetched_when_the_events_tab_is_open(app):
+def test_filings_are_loaded_for_every_thesis_after_the_table(app):
     at, _ = app
-    assert not any(kind == "filings" for kind, _ in at.event_calls)
+    actions = [t for kind, t in at.event_calls if kind == "actions"]
+    filings = [t for kind, t in at.event_calls if kind == "filings"]
+    assert filings == actions and len(filings) == len(set(filings))   # once each
+
+
+# --- alerts (CONTRACT section 12) -------------------------------------------------
+
+def test_alerts_column(app):
+    at, _ = app
+    assert result_of(at, "JPM", "Alerts") == "Earnings soon"
+    assert result_of(at, "RIVN", "Alerts") == "Private share sale (9 Dec)"
+    assert result_of(at, "AAPL", "Alerts") == ""
+
+
+def test_alert_boxes_above_the_table_one_ticker_per_line(app):
+    at, _ = app
+    assert any(e.value == "**Review your thesis.** These rules no longer hold:\n"
+                          "- **RIVN**: Revenue growth > 20%, Net margin > -50%" for e in at.error)
+    assert any(w.value == "**Earnings coming up.** Review your thesis before the results:\n"
+                          "- **JPM** in 26 days (5 Jan 2027, confirmed)" for w in at.warning)
+    assert any(i.value.endswith("Events tab:\n- **RIVN**: Private share sale (9 Dec)")
+               for i in at.info)
+
+
+def test_summary_badges(app):
+    at, _ = app
+    at.selectbox[0].set_value("JPM").run()
+    assert any(":orange-badge[Earnings in 26 days (5 Jan 2027, confirmed): review before the "
+               "results]" in m.value for m in at.markdown)
     at.selectbox[0].set_value("RIVN").run()
-    assert not any(kind == "filings" for kind, _ in at.event_calls)   # Thesis tab is open
-    open_tab(at, "RIVN", "Events and filings")
-    assert [t for kind, t in at.event_calls if kind == "filings"] == ["RIVN"]
+    assert any(":blue-badge[New filing: Private share sale (9 Dec)]" in m.value
+               for m in at.markdown)
+
+
+def test_sidebar_is_a_short_summary(app):
+    at, _ = app
+    summary = next(m.value for m in at.sidebar.markdown if "badge[" in m.value)
+    assert summary.split("  \n") == [":red-badge[Needs review] RIVN",
+                                     ":orange-badge[Earnings soon] JPM",
+                                     ":blue-badge[New filing] RIVN"]
+
+
+def test_review_button_opens_the_most_urgent_thesis_on_its_tab(app):
+    at, _ = app
+    at.sidebar.radio[0].set_value("Portfolio").run()
+    button = next(b for b in at.sidebar.button if b.label == "Review RIVN")
+    button.click().run()
+    assert not at.exception
+    assert at.sidebar.radio[0].value == "Thesis"
+    assert at.selectbox[0].value == "RIVN"
+    assert at.session_state["thesis_tab"] == "Rule check"     # RIVN needs review
 
 
 def test_events_are_cached_between_reruns(app):
@@ -273,3 +320,15 @@ def test_refresh_fetches_events_again(app):
     loaded = len(at.event_calls)
     next(b for b in at.button if b.label == "Refresh now").click().run()
     assert len(at.event_calls) == 2 * loaded
+
+
+def test_sidebar_alerts_are_ready_from_cache_after_the_first_load(app):
+    import src.ui.sidebar_alerts as sidebar_alerts
+    at, _ = app
+    # AppTest shares this process, so the caches it filled are visible here, but the
+    # session state is not: ready() is checked through a rerun of the app instead.
+    loaded = len(at.event_calls)
+    at.selectbox[0].set_value("JPM").run()          # a rerun: nothing new is fetched
+    assert len(at.event_calls) == loaded
+    assert any("badge[" in m.value for m in at.sidebar.markdown)
+    assert callable(sidebar_alerts.ready)

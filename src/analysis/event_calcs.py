@@ -235,11 +235,16 @@ def next_event(actions_result, today):
     return {"date": first["date"], "text": text}
 
 
+def item_codes(items):
+    """["2.02", "9.01"] from EDGAR's "2.02,9.01" (empty list for none)."""
+    return [c.strip() for c in str(items or "").split(",") if c.strip()]
+
+
 def filing_labels(form, items):
     """Plain-English labels for one filing: one per 8-K item (9.01 exhibits skipped)."""
     base = str(form or "").removesuffix("/A")
     if base == "8-K":
-        codes = [c.strip() for c in str(items or "").split(",") if c.strip()]
+        codes = item_codes(items)
         labels = [ITEM_LABELS.get(c, OTHER_EVENT) for c in codes if c not in SKIP_ITEMS]
         labels = list(dict.fromkeys(labels)) or [OTHER_EVENT]
     else:

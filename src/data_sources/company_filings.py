@@ -10,7 +10,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from config.filing_items import BUYBACK_ITEMS, FILING_FORMS
-from src.analysis.event_calcs import buyback_sentence, filing_labels
+from src.analysis.event_calcs import buyback_sentence, filing_labels, item_codes
 from src.data_sources.filings import _edgar_identity
 from src.validation.tickers import normalise_ticker
 
@@ -84,7 +84,7 @@ def _find_buyback(filings):
     """{"date", "text", "url"} from the newest 8-K press release that mentions a buyback."""
     searched = 0
     for filing in filings:
-        items = {c.strip() for c in str(filing.items or "").split(",")}
+        items = set(item_codes(filing.items))
         if not str(filing.form).startswith("8-K") or not items & BUYBACK_ITEMS:
             continue
         try:
@@ -112,6 +112,7 @@ def get_company_filings(ticker):
     if filings is None:
         return None
     rows = [{"date": str(f.filing_date), "form": str(f.form),
+             "items": item_codes(getattr(f, "items", "")),
              "labels": filing_labels(f.form, getattr(f, "items", "")), "url": f.homepage_url}
             for f in filings[:MAX_FILINGS]]
     return {"ticker": symbol, "filings": rows, "buyback": _find_buyback(filings),

@@ -178,6 +178,12 @@ def _latest(records, ticker):
     return max(versions, key=lambda r: r["version"]) if versions else None
 
 
+def latest_by_ticker(records):
+    """{ticker: latest version}, sorted by ticker."""
+    tickers = sorted({r["ticker"] for r in records or []})
+    return {ticker: _latest(records, ticker) for ticker in tickers}
+
+
 def get_latest_thesis(ticker):
     """Latest version of the ticker's thesis, or None if there is none or the file is unreadable."""
     ticker = normalise_ticker(ticker)
