@@ -90,3 +90,28 @@ def pick_eps_pair(facts):
 def iso_date(value):
     """'YYYY-MM-DD' for a date or datetime (pandas Timestamp included)."""
     return date(value.year, value.month, value.day).isoformat()
+
+
+# Shareholders' equity below zero (e.g. years of buybacks, or preferred stock kept outside
+# equity before an IPO) flips the sign of ROE and debt to equity. The figures are kept as
+# computed (CONTRACT section 4) and get one of these notes.
+NEGATIVE_EQUITY = "Shareholders' equity is negative"
+NEGATIVE_EQUITY_NOTES = {
+    "roe_loss": f"{NEGATIVE_EQUITY}, so a loss shows as a positive ROE. Read this figure "
+                "with care.",
+    "roe_profit": f"{NEGATIVE_EQUITY}, so a profit shows as a negative ROE. Read this "
+                  "figure with care.",
+    "debt_to_equity": f"{NEGATIVE_EQUITY}, so debt to equity is negative and can't be "
+                      "compared.",
+}
+
+
+def negative_equity_notes(net_income, equity):
+    """{"roe": note, "debt_to_equity": note} when equity is below zero, else {}."""
+    equity, net_income = number(equity), number(net_income)
+    if equity is None or equity >= 0:
+        return {}
+    notes = {"debt_to_equity": NEGATIVE_EQUITY_NOTES["debt_to_equity"]}
+    if net_income is not None:
+        notes["roe"] = NEGATIVE_EQUITY_NOTES["roe_loss" if net_income < 0 else "roe_profit"]
+    return notes

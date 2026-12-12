@@ -13,6 +13,7 @@ import src.storage.thesis_store as thesis_store
 import src.ui.events_panel as events_panel
 import src.ui.results_pages as results_pages
 from config.metrics import METRIC_NAMES
+from src.validation.tickers import TickerCheck
 
 APP = str(Path(__file__).resolve().parents[1] / "app.py")
 FIGURES = {
@@ -36,6 +37,17 @@ EVENTS = {
             "dividend": None, "split": None},
     "RIVN": {"earnings": None, "dividend": None, "split": None},
 }
+HISTORY = {   # past fiscal years, newest first (RIVN's real figures from the probe)
+    "RIVN": [{"fiscal_year_end": "2024-12-31", "metrics": {"revenue_growth": 0.1209,
+                                                         "net_margin": -0.9551}},
+             {"fiscal_year_end": "2023-12-31", "metrics": {"revenue_growth": 1.6743,
+                                                         "net_margin": -1.2251}},
+             {"fiscal_year_end": "2022-12-31", "metrics": {"revenue_growth": None,
+                                                         "net_margin": -4.0724}}],
+}
+NAMES = {"AAPL": "Apple Inc.", "RIVN": "Rivian Automotive, Inc."}
+COMPANIES = (("AAPL", "Apple Inc."), ("NVDA", "NVIDIA CORP"), ("RIVN", "Rivian Automotive, Inc."),
+             ("TSLA", "Tesla, Inc."))
 FILINGS = {"RIVN": [{"date": "2026-12-09", "form": "8-K", "items": ["3.02", "9.01"],
                      "labels": ["Private share sale"],
                      "url": "https://www.sec.gov/rivn-index.html"}]}
@@ -53,8 +65,12 @@ def app(tmp_path, monkeypatch):
         if ticker not in FIGURES:
             return None
         metrics = {name: None for name in METRIC_NAMES} | FIGURES[ticker]
+        history = [{"fiscal_year_end": y["fiscal_year_end"],
+                    "metrics": {name: None for name in METRIC_NAMES} | y["metrics"]}
+                   for y in HISTORY.get(ticker, [])]
         return {"ticker": ticker, "metrics": metrics, "notes": {}, "fiscal_year_end": "2025-12-31",
-                "source": "yfinance", "data_mode": "live", "as_of": "2026-12-09T17:00:00+00:00"}
+                "history": history, "source": "yfinance", "data_mode": "live",
+                "as_of": "2026-12-09T17:00:00+00:00"}
     monkeypatch.setattr(results_pages, "get_fundamentals", fake)
     results_pages._cached_fundamentals.clear()
     event_calls = []
@@ -76,7 +92,17 @@ def app(tmp_path, monkeypatch):
                 "source": "SEC EDGAR", "data_mode": "live", "as_of": "2026-12-10T15:00:00+00:00"}
     monkeypatch.setattr(events_panel, "get_corporate_actions", fake_actions)
     monkeypatch.setattr(events_panel, "get_company_filings", fake_filings)
-    monkeypatch.setattr(events_panel, "today_utc", lambda: TODAY)
+    import src.ui.events_tab as events_tab
+    import src.ui.sidebar_alerts as sidebar_alerts
+    import src.ui.thesis_overview as thesis_overview
+    import src.ui.thesis_pages as thesis_pages
+    import src.ui.thesis_ai as thesis_ai
+    for module in (events_panel, events_tab, sidebar_alerts, thesis_overview, thesis_pages,
+                   thesis_ai):
+        monkeypatch.setattr(module, "today_utc", lambda: TODAY)   # tests do not age
+    for module in (results_pages, thesis_overview, thesis_pages):     # no Yahoo for names
+        monkeypatch.setattr(module, "company_name", lambda t, fetch=True: NAMES.get(t))
+    monkeypatch.setattr(thesis_pages, "company_list", lambda: COMPANIES)
     events_panel._cached_actions.clear()
     events_panel._cached_filings.clear()
     at = AppTest.from_file(APP, default_timeout=60).run()
@@ -125,7 +151,8 @@ def test_open_thesis_shows_each_rule(app):
     at, _ = app
     open_tab(at, "RIVN", "Rule check")
     assert not at.exception
-    assert any("**RIVN** · Rule check :red-badge[Needs review]" in m.value for m in at.markdown)
+    assert any("**RIVN** · Rivian Automotive, Inc. · Rule check :red-badge[Needs review]"
+               in m.value for m in at.markdown)
     lines = next(m.value for m in at.markdown if m.value.startswith("- :red["))
     assert lines.split("\n") == ["- :red[Revenue growth > 20%: now 8.00% (breach)]",
                                  "- :red[Net margin > -50%: now -68.00% (breach)]"]
@@ -244,7 +271,7 @@ def markdown_text(at):
 def test_summary_line_above_the_tabs(app):
     at, _ = app
     at.selectbox[0].set_value("AAPL").run()
-    assert any(m.value == "**AAPL** · Rule check :green-badge[Pass] · Next: Earnings 28 Jan "
+    assert any(m.value == "**AAPL** · Apple Inc. · Rule check :green-badge[Pass] · Next: Earnings 28 Jan "
                           "2027, in 49 days (expected)" for m in at.markdown)
     assert [t.label for t in at.tabs] == ["Thesis", "Rule check", "Events and filings",
                                           "Version history"]
@@ -332,3 +359,189 @@ def test_sidebar_alerts_are_ready_from_cache_after_the_first_load(app):
     assert len(at.event_calls) == loaded
     assert any("badge[" in m.value for m in at.sidebar.markdown)
     assert callable(sidebar_alerts.ready)
+
+
+# --- AI: suggest rules and explain a breach (CONTRACT section 13) ---------------------
+
+@pytest.fixture
+def ai(monkeypatch):
+    import src.ui.thesis_ai as thesis_ai
+    calls = {"rules": [], "explain": []}
+    reply = {"rules": [{"metric": "roe", "operator": ">=", "value": 0.15},
+                       {"metric": "revenue_growth", "operator": ">", "value": 0.2}],
+             "dropped": [{"rule": "free_cash_flow > 0", "kind": "unsupported",
+                          "reason": "this metric isn't supported yet",
+                          "detail": "free cash flow"}],
+             "ignored": ["Strong brand."], "notes": []}
+    monkeypatch.setattr(thesis_ai, "gemini_key_present", lambda: True)
+    monkeypatch.setattr(thesis_ai, "thesis_to_rules",
+                        lambda text, ticker: calls["rules"].append((text, ticker)) or reply)
+    def explain(record, table, year, history, events):
+        calls["explain"].append(record["ticker"])
+        calls["facts"] = (history, events)
+        return {"what_changed": "Revenue grew 8.39%, short of your 20% rule.",
+                "why_it_matters": "You bought for growth above 20%.",
+                "look_next": "The next annual report."}
+    monkeypatch.setattr(thesis_ai, "explain_breach", explain)
+    return thesis_ai, calls
+
+
+def press(at, label):
+    next(b for b in at.button if b.label == label).click().run()
+
+
+def test_suggest_adds_new_rules_to_the_table_without_saving(app, ai):
+    at, _ = app
+    thesis_ai, calls = ai
+    at.selectbox[0].set_value("RIVN").run()
+    at.text_area[0].set_value("ROE at least 15% and revenue growth above 20%. Strong brand.")
+    press(at, "Suggest rules from text")
+    assert not at.exception
+    assert calls["rules"] == [("ROE at least 15% and revenue growth above 20%. Strong brand.",
+                               "RIVN")]
+    success = " ".join(s.value for s in at.success)
+    assert "Added 1 rule from your text, row 3: ROE >= 15%." in success   # 1 was a duplicate
+    captions = " ".join(c.value for c in at.caption)
+    assert "1 suggested rule was already in the table." in captions
+    assert "Free cash flow can't be checked yet, so it wasn't added." in captions
+    assert ('Kept in your text but not checked, because it has no number for one of the six '
+            'metrics: "Strong brand."') in captions
+    seed = at.session_state["ai_suggestion"]["RIVN_1"]
+    assert seed["rules"][-1] == {"metric": "roe", "operator": ">=", "value": 0.15}
+    assert thesis_store.get_latest_thesis("RIVN")["version"] == 1        # nothing saved yet
+
+
+def test_suggested_rules_are_saved_with_save_thesis(app, ai):
+    at, _ = app
+    at.selectbox[0].set_value("RIVN").run()
+    at.text_area[0].set_value("ROE at least 15% and revenue growth above 20%.")
+    press(at, "Suggest rules from text")
+    press(at, "Save thesis")
+    saved = thesis_store.get_latest_thesis("RIVN")
+    assert saved["version"] == 2
+    assert {"metric": "roe", "operator": ">=", "value": 0.15} in saved["rules"]
+
+
+def test_suggest_without_a_key_explains_what_to_do(app, ai, monkeypatch):
+    at, _ = app
+    thesis_ai, calls = ai
+    monkeypatch.setattr(thesis_ai, "gemini_key_present", lambda: False)
+    at.selectbox[0].set_value("RIVN").run()
+    press(at, "Suggest rules from text")
+    assert any("need a Gemini API key" in w.value for w in at.warning) and calls["rules"] == []
+
+
+def test_explain_button_only_on_a_thesis_that_needs_review(app, ai):
+    at, _ = app
+    thesis_ai, calls = ai
+    open_tab(at, "AAPL", "Rule check")                                   # Pass
+    assert not [b for b in at.button if b.label == "Explain with AI"]
+    open_tab(at, "RIVN", "Rule check")                                   # Needs review
+    press(at, "Explain with AI")
+    assert calls["explain"] == ["RIVN"]
+    markdown = " ".join(m.value for m in at.markdown)
+    assert "**Why RIVN needs review**" in markdown
+    for title in ("What changed", "Why it matters for your thesis", "What to look at next"):
+        assert f"**{title}**" in markdown
+    assert "Revenue grew 8.39%, short of your 20% rule." in markdown
+    assert any(c.value == thesis_ai.NEWS_HINT for c in at.caption)
+    assert not any("Python" in c.value or "Gemini (" in c.value for c in at.caption)
+    history, events = calls["facts"]
+    assert history[0].startswith("Revenue growth > 20%: FY2023 167.43% (pass), FY2024 12.09% "
+                                 "(breach), FY2025 8.00% (breach). Breached for the last 2 "
+                                 "years, since FY2024 (passed in FY2023)")
+    assert "Important SEC filings in the last 30 days: Private share sale (9 Dec)." in events
+    open_tab(at, "RIVN", "Rule check")                                   # kept: no new call
+    assert calls["explain"] == ["RIVN"]
+
+
+def test_explain_failure_says_so_without_naming_the_tools(app, ai, monkeypatch):
+    at, _ = app
+    thesis_ai, calls = ai
+    monkeypatch.setattr(thesis_ai, "explain_breach", lambda *args: None)
+    open_tab(at, "RIVN", "Rule check")
+    press(at, "Explain with AI")
+    assert any(w.value == thesis_ai.NOT_SHOWN for w in at.warning)
+
+
+def test_past_years_table_on_the_rule_check_tab(app):
+    at, _ = app
+    open_tab(at, "RIVN", "Rule check")
+    assert not at.exception
+    markdown = " ".join(m.value for m in at.markdown)
+    assert "**If these rules had been in place**" in markdown
+    table = next(d.value for d in at.dataframe if "Rule" in d.value.columns)
+    assert list(table.columns) == ["Rule", "FY2022", "FY2023", "FY2024", "FY2025 (now)"]
+    growth = table.loc[table["Rule"] == "Revenue growth > 20%"].iloc[0]
+    assert list(growth)[1:] == ["n/a", "167.43% pass", "12.09% breach", "8.00% breach"]
+    assert ("**Revenue growth > 20%**: breached for the last 2 years, since FY2024 "
+            "(passed in FY2023), worsening every year.") in markdown
+    assert ("**Net margin > -50%**: breached in all 4 years shown, improving every "
+            "year.") in markdown
+
+
+def test_past_years_note_when_yahoo_has_none(app):
+    at, _ = app
+    open_tab(at, "AAPL", "Rule check")
+    assert any(c.value == "No past annual figures for AAPL right now." for c in at.caption)
+
+
+def test_company_name_in_the_summary_and_all_theses(app):
+    at, _ = app
+    at.selectbox[0].set_value("RIVN").run()
+    assert any(m.value.startswith("**RIVN** · Rivian Automotive, Inc. · Rule check")
+               for m in at.markdown)
+    assert result_of(at, "AAPL", "Company") == "Apple Inc."
+    assert result_of(at, "KO", "Company") == ""
+
+
+# --- new thesis form: company picker, Enter, status labels --------------------------------
+
+def picker(at):
+    return next(s for s in at.selectbox if s.label == "Company or ticker")
+
+
+def test_picker_lists_companies_without_a_thesis(app):
+    at, _ = app
+    box = picker(at)
+    assert box.options == ["TSLA · Tesla, Inc."]           # AAPL, NVDA, RIVN have theses
+    assert box.value is None
+    assert [o for o in at.radio if o.label == "Status"][0].options == ["Purchased",
+                                                                      "Considering"]
+
+
+def test_new_thesis_from_a_picked_company(app, monkeypatch):
+    at, _ = app
+    monkeypatch.setattr(thesis_store, "check_ticker", lambda t: TickerCheck(t, "valid"))
+    picker(at).set_value("TSLA · Tesla, Inc.")
+    next(r for r in at.radio if r.label == "Status").set_value("Considering")
+    at.text_area[0].set_value("Cars and energy.")
+    press(at, "Save thesis")
+    assert not at.exception
+    saved = thesis_store.get_latest_thesis("TSLA")
+    assert saved["ticker"] == "TSLA" and saved["status"] == "considering"
+
+
+def test_a_typed_ticker_is_used_instead_of_the_picked_company(app, monkeypatch):
+    at, _ = app
+    monkeypatch.setattr(thesis_store, "check_ticker", lambda t: TickerCheck(t, "valid"))
+    picker(at).set_value("TSLA · Tesla, Inc.")
+    next(t for t in at.text_input if t.label == "Ticker").set_value("newco")
+    at.text_area[0].set_value("Just listed.")
+    press(at, "Save thesis")
+    assert thesis_store.get_latest_thesis("NEWCO") is not None
+    assert thesis_store.get_latest_thesis("TSLA") is None
+
+
+def test_saving_without_a_company_says_what_to_do(app):
+    at, _ = app
+    at.text_area[0].set_value("No ticker yet.")
+    press(at, "Save thesis")
+    assert any(e.value == "Choose a company or type a ticker first. Nothing was saved."
+               for e in at.error)
+
+
+def test_form_does_not_submit_on_enter():
+    import inspect
+    import src.ui.thesis_pages as thesis_pages
+    assert "enter_to_submit=False" in inspect.getsource(thesis_pages.render_editor)

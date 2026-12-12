@@ -7,6 +7,7 @@ import pytest
 
 import src.data_sources.fundamentals as fundamentals
 from config.metrics import METRIC_NAMES
+from src.analysis.metric_calcs import NEGATIVE_EQUITY_NOTES
 
 Y25, Y24, Y23 = pd.Timestamp("2025-12-31"), pd.Timestamp("2024-12-31"), pd.Timestamp("2023-12-31")
 QUARTERS = [pd.Timestamp(d) for d in ("2026-09-30", "2026-06-30", "2026-03-31", "2025-12-31")]
@@ -53,8 +54,8 @@ def fake(monkeypatch):
 
 def test_result_shape_matches_contract(fake):
     result = fundamentals.get_fundamentals("aapl")
-    assert set(result) == {"ticker", "metrics", "notes", "fiscal_year_end", "source",
-                           "data_mode", "as_of"}
+    assert set(result) == {"ticker", "metrics", "notes", "fiscal_year_end", "history",
+                           "source", "data_mode", "as_of"}
     assert result["notes"] == {}                     # nothing missing, no fallback used
     assert list(result["metrics"]) == METRIC_NAMES
     assert result["ticker"] == "AAPL" and result["data_mode"] == "live"
@@ -99,6 +100,23 @@ def test_negative_values_returned_as_computed(fake):
     assert m["roe"] == pytest.approx(6.0)                    # -300 / -50
     assert m["debt_to_equity"] == pytest.approx(-4.0)        # 200 / -50
     assert m["trailing_pe"] == pytest.approx(1800 / -300)
+
+
+def test_negative_equity_keeps_the_figures_and_adds_notes(fake):
+    fake["yf"] = (income(**{"Net Income Common Stockholders": [-300.0, 150.0, 100.0]}),
+                  balance(**{"Stockholders Equity": [-50.0, -100.0, 250.0],
+                             "Current Debt": [np.nan] * 3}), quarterly(), 4000.0)
+    result = fundamentals.get_fundamentals("RDDT")
+    assert result["metrics"]["roe"] == pytest.approx(6.0)             # kept, not n/a
+    assert result["notes"]["roe"] == NEGATIVE_EQUITY_NOTES["roe_loss"]
+    assert result["notes"]["debt_to_equity"] == (                     # after the fallback note
+        "Debt from Total Debt, which can include leases. "
+        + NEGATIVE_EQUITY_NOTES["debt_to_equity"])
+    past, oldest = result["history"]
+    assert past["metrics"]["roe"] == pytest.approx(-1.5)              # profit / negative equity
+    assert past["notes"] == {"roe": NEGATIVE_EQUITY_NOTES["roe_profit"],
+                             "debt_to_equity": NEGATIVE_EQUITY_NOTES["debt_to_equity"]}
+    assert oldest["notes"] == {}
 
 
 def test_debt_falls_back_to_total_debt(fake):
@@ -226,3 +244,43 @@ def test_notes_name_the_fallbacks_used(fake):
     assert notes["net_margin"].startswith("Revenue from Operating Revenue")
     assert notes["eps_growth"].startswith("EPS estimated")
     assert notes["debt_to_equity"].startswith("Debt from Total Debt")
+
+
+# --- past fiscal years (history) ---------------------------------------------
+
+def test_history_holds_the_past_years_with_the_same_formulas(fake):
+    history = fundamentals.get_fundamentals("AAPL")["history"]
+    assert [y["fiscal_year_end"] for y in history] == ["2024-12-31", "2023-12-31"]
+    year = history[0]["metrics"]
+    assert list(year) == METRIC_NAMES
+    assert year["revenue_growth"] == pytest.approx(800 / 700 - 1)
+    assert year["net_margin"] == pytest.approx(150 / 800)
+    assert year["roe"] == pytest.approx(150 / 300)
+    assert year["debt_to_equity"] == pytest.approx((10 + 190) / 300)
+    assert year["eps_growth"] == pytest.approx((150 / 100) / (100 / 100) - 1)
+    assert year["trailing_pe"] is None                      # no past market cap
+    oldest = history[1]["metrics"]
+    assert oldest["revenue_growth"] is None and oldest["eps_growth"] is None   # no year before
+    assert oldest["net_margin"] == pytest.approx(100 / 700)
+
+
+def test_history_is_capped_and_skips_a_missing_year(fake):
+    years = [pd.Timestamp(f"{y}-12-31") for y in (2025, 2024, 2023, 2022, 2021)]
+    fake["yf"] = (statement({"Total Revenue": [5.0, 4.0, 3.0, 2.0, 1.0],
+                             "Net Income Common Stockholders": [1.0] * 5}, years),
+                  statement({"Stockholders Equity": [10.0] * 5}, years), quarterly(), 4000.0)
+    history = fundamentals.get_fundamentals("AAPL")["history"]
+    assert len(history) == fundamentals.HISTORY_YEARS == 3
+    assert history[-1]["metrics"]["revenue_growth"] == pytest.approx(2 / 1 - 1)
+    gap = statement({"Total Revenue": [1000.0, 800.0, 600.0],
+                     "Net Income Common Stockholders": [1.0] * 3}, [Y25, Y24, Y23 - pd.DateOffset(years=1)])
+    fake["yf"] = (gap, balance(), quarterly(), 4000.0)
+    assert fundamentals.get_fundamentals("AAPL")["history"][0]["metrics"]["revenue_growth"] is None
+
+
+def test_history_failure_keeps_the_latest_figures(fake, monkeypatch):
+    def broken(income, balance):
+        raise ValueError("odd statement")
+    monkeypatch.setattr(fundamentals, "_history", broken)
+    result = fundamentals.get_fundamentals("AAPL")
+    assert result["history"] == [] and result["metrics"]["roe"] is not None

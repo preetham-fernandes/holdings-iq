@@ -9,3 +9,8 @@
 [2026-12-10] Corporate events – EDGAR probe before coding
 - AI's first plan fetched prospectus filings (424B) as possible share offerings. The probe showed JPM filed 24,246 of them in a year (structured notes, not corporate actions) and the list took 21.5s. 424B were dropped, and for large filers only the EDGAR pages reaching back one year are downloaded.
 - The first buyback keyword search also matched cash-flow table lines (e.g. "Repurchases of common stock (86,390)" in AAPL's release). Lines with numbers in brackets are now skipped, a buyback action word is required, and the app says "Buyback mentioned", not confirmed.
+
+[2026-12-11] Gemini features – rules from text and breach explanation
+- AI's first system message gave no unit example for debt to equity. In the live test, "keeping debt under 20%" became Debt to equity < 20x. Fixed: the system message now shows "debt under 20% of equity" -> 0.2, and Python converts a percentage written for debt to equity and tells the user.
+- Gemini's list of statements it did not turn into rules changed between runs even at temperature 0 (MSFT's sentence was cut to "Cloud growth should keep"). That list is now worked out in Python from whole sentences, so it is the same on every run.
+- RDDT had negative shareholders' equity in 2022-2023, so a net loss showed as a positive ROE. The figures are kept as computed (as in the contract), but they are now marked with a note and a star in the table.

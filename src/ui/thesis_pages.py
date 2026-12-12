@@ -1,9 +1,9 @@
 """Thesis page: open or write a thesis, its rule check and version history, the overview of
 all theses with their results, and clear/reset.
 
-Rules are entered by hand for now. Converting the thesis text into rules with Gemini
-(thesis_to_rules) is added in a later stage. Earnings, dividends and SEC filings are in
-events_panel.py.
+Rules are entered by hand or suggested from the thesis text with Gemini (thesis_ai.py).
+The past years of the rule check are in past_years.py; earnings, dividends and SEC filings
+are in events_panel.py.
 """
 import math
 
@@ -11,22 +11,25 @@ import pandas as pd
 import streamlit as st
 
 from config.metrics import ALLOWED_OPERATORS, METRIC_NAMES, METRICS
+from src.data_sources.company_list import company_list, picker_options, ticker_from_option
 from src.storage.portfolio_store import load_portfolio
 from src.storage.thesis_store import (
     clear_theses, latest_by_ticker, load_theses, reset_theses_to_demo, save_thesis,
     status_mismatch, validate_thesis)
 from src.analysis.alerts import earnings_soon, earnings_text, filing_text, important_filings
 from src.analysis.event_calcs import next_event, today_utc
-from src.analysis.rule_checker import overall_result
+from src.analysis.rule_checker import RESULT_REVIEW, overall_result
 from src.ui import events_panel
 from src.ui.events_tab import render_events_tab
 from src.ui.results_pages import COLOURS, checked, render_rule_check
+from src.ui import thesis_ai
+from src.ui.past_years import render_past_years
 from src.ui.thesis_history import render_history, when
 from src.ui.thesis_help import render_rules_guide, render_status_mismatch
 from src.ui.thesis_overview import ANCHOR as OVERVIEW_ANCHOR, render_overview
 from src.validation.thesis_rules import (
     STATUSES, from_display, is_percent, to_display)
-from src.validation.tickers import normalise_ticker
+from src.validation.tickers import company_name, normalise_ticker
 
 FLASH_KEY = "thesis_messages"
 CONFIRM_KEY = "confirm_manage_theses"
@@ -112,6 +115,9 @@ def _incomplete_row(table):
 
 
 def _save(draft, current, latest):
+    if current is None and not str(draft["ticker"] or "").strip():
+        st.error("Choose a company or type a ticker first." + NOT_SAVED)
+        return
     if current is None and normalise_ticker(draft["ticker"]) in latest:
         st.error(f"{normalise_ticker(draft['ticker'])} already has a thesis. "
                  "Open it from 'Open a thesis' to edit it." + NOT_SAVED)
@@ -134,31 +140,64 @@ def _save(draft, current, latest):
     shown_above = status_mismatch(saved["ticker"], saved["status"], held)  # has its own box
     messages += [("warning", text) for text in result if text != shown_above]
     _flash(*messages)
+    thesis_ai.forget("new" if current is None else f"{current['ticker']}_{current['version']}")
     st.session_state[PENDING_KEY] = saved["ticker"]
     st.rerun()
+
+
+def _pick_ticker(latest):
+    """"Company or ticker" for a new thesis: type part of a name or a ticker and pick it.
+    Holdings without a thesis come first; tickers that already have a thesis are left out.
+    A ticker that is not in the list goes in the box under "Not in the list?" (it wins when
+    filled; checked on save). The list has no "add what I typed" entry, because pressing
+    Enter would pick it and save a company name as a ticker. Falls back to a plain ticker
+    box when the company list cannot be read."""
+    companies = company_list()
+    if not companies:
+        return st.text_input("Ticker", placeholder="AAPL")
+    holdings = load_portfolio() or []
+    options = picker_options(companies, exclude=latest,
+                             first=[h["ticker"] for h in holdings])
+    choice = st.selectbox(
+        "Company or ticker", options, index=None, filter_mode="contains",
+        placeholder="Type a company name or ticker, like Tesla or TSLA",
+        help="US stocks listed on Nasdaq, NYSE or CBOE. Your holdings without a thesis come "
+             "first. Stocks that already have a thesis are not listed: open them from "
+             "'Open a thesis'.")
+    with st.expander("Not in the list? Type the ticker"):
+        typed = st.text_input("Ticker", placeholder="TSLA",
+                              help="Used instead of the company picked above.")
+    return typed.strip() or ticker_from_option(choice)
 
 
 def render_editor(current, latest):
     """Form for a new thesis (current is None) or a new version of an existing one."""
     suffix = "new" if current is None else f"{current['ticker']}_{current['version']}"
-    with st.form(f"thesis_form_{suffix}"):
+    rules, version = thesis_ai.editor_seed(suffix, current["rules"] if current else [])
+    # Enter must not submit: it would press the first button, "Suggest rules from text"
+    with st.form(f"thesis_form_{suffix}", enter_to_submit=False):
         if current is None:
-            ticker = st.text_input("Ticker", placeholder="e.g. AAPL")
+            ticker = _pick_ticker(latest)
         else:
             ticker = current["ticker"]
             st.markdown(f"**{ticker}** · version {current['version']} · "
                         f"saved {when(current['created'])}")
-        status = st.radio("Status", STATUSES, horizontal=True,
+        status = st.radio("Status", STATUSES, horizontal=True, format_func=str.capitalize,
                           index=STATUSES.index(current["status"]) if current else 0)
         text = st.text_area("Why did you buy, or why are you considering, this stock?",
                             value=current["text"] if current else "", height=120)
+        suggested = st.form_submit_button(
+            "Suggest rules from text", icon=thesis_ai.AI_ICON,
+            help="Gemini reads your text and adds the rules it finds to the table below. "
+                 "Nothing is saved until you press Save thesis. Write numbers as digits "
+                 "(20%, not twenty percent).")
         st.markdown("**Rules** (conditions that should stay true)")
         st.caption("Percentages as plain numbers (15 means 15%). Leave the table empty "
                    "for a text-only thesis.")
         render_rules_guide(METRIC_OPTION)
         table = st.data_editor(
-            _editor_table(current["rules"] if current else []), num_rows="dynamic",
-            hide_index=True, key=f"rules_{suffix}",
+            _editor_table(rules), num_rows="dynamic",
+            hide_index=True, key=f"rules_{suffix}_{version}",
             column_config={
                 "Metric": st.column_config.SelectboxColumn(
                     "Metric", options=list(METRIC_OPTION.values()), width="medium"),
@@ -167,11 +206,16 @@ def render_editor(current, latest):
                 "Value": st.column_config.NumberColumn("Value", width="small"),
             })
         submitted = st.form_submit_button("Save thesis", type="primary")
-    if submitted:
+    thesis_ai.render_messages(suffix)
+    if suggested or submitted:
         incomplete = _incomplete_row(table)
         if incomplete:
-            st.error(incomplete + NOT_SAVED)
+            st.error(incomplete + (NOT_SAVED if submitted else " Nothing was added."))
             return
+    if suggested:
+        thesis_ai.suggest(suffix, text, ticker, _rules_from_editor(table))
+        st.rerun()
+    if submitted:
         draft = {"ticker": ticker, "status": status, "text": text,
                  "rules": _rules_from_editor(table)}
         _save(draft, current, latest)
@@ -215,7 +259,9 @@ def _summary(current):
     label = overall_result(result[0])
     actions = events_panel.events_for("actions", ticker)
     event = next_event(actions, today)
-    line = f"**{ticker}** · Rule check :{COLOURS[label]}-badge[{label}]"
+    name = company_name(ticker)
+    line = f"**{ticker}**" + (f" · {name}" if name else "")
+    line += f" · Rule check :{COLOURS[label]}-badge[{label}]"
     line += f" · Next: {event['text']}" if event else ""
     badges = []
     soon = earnings_soon(actions, today)
@@ -241,7 +287,10 @@ def render_open_thesis(current, records, latest):
     with thesis_tab:
         render_editor(current, latest)
     with check_tab:
-        render_rule_check(current, result)
+        label_now = render_rule_check(current, result)
+        render_past_years(current, result)
+        if label_now == RESULT_REVIEW:
+            thesis_ai.render_explain(current, result)
     with events_tab:
         if events_tab.open:
             render_events_tab(current, label)

@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 
 from src.analysis.metric_calcs import (
-    growth, is_one_year_apart, is_same_period, iso_date, number, pick_eps_pair, ratio,
-    total_debt, ttm_sum)
+    NEGATIVE_EQUITY_NOTES, growth, is_one_year_apart, is_same_period, iso_date,
+    negative_equity_notes, number, pick_eps_pair, ratio, total_debt, ttm_sum)
 
 
 @pytest.mark.parametrize("value, expected", [
@@ -99,3 +99,24 @@ def test_iso_date():
     import pandas as pd
     assert iso_date(pd.Timestamp("2026-09-26")) == "2026-09-26"
     assert iso_date(date(2025, 12, 31)) == "2025-12-31"
+
+
+@pytest.mark.parametrize("net_income, equity, notes", [
+    (-300.0, -50.0, {"roe": NEGATIVE_EQUITY_NOTES["roe_loss"],
+                     "debt_to_equity": NEGATIVE_EQUITY_NOTES["debt_to_equity"]}),
+    (300.0, -50.0, {"roe": NEGATIVE_EQUITY_NOTES["roe_profit"],
+                    "debt_to_equity": NEGATIVE_EQUITY_NOTES["debt_to_equity"]}),
+    (None, -50.0, {"debt_to_equity": NEGATIVE_EQUITY_NOTES["debt_to_equity"]}),
+    (-300.0, 0.0, {}), (-300.0, 50.0, {}), (-300.0, None, {}),
+])
+def test_negative_equity_notes(net_income, equity, notes):
+    assert negative_equity_notes(net_income, equity) == notes
+
+
+def test_negative_equity_note_wording():
+    assert NEGATIVE_EQUITY_NOTES["roe_loss"] == ("Shareholders' equity is negative, so a loss "
+                                                 "shows as a positive ROE. Read this figure "
+                                                 "with care.")
+    assert NEGATIVE_EQUITY_NOTES["debt_to_equity"] == ("Shareholders' equity is negative, so "
+                                                       "debt to equity is negative and can't "
+                                                       "be compared.")

@@ -144,3 +144,42 @@ def test_http_errors(monkeypatch, exc, status):
 @pytest.mark.parametrize("raw, symbol", [("brk.b", "BRK-B"), (" BF.B ", "BF-B")])
 def test_share_class_dot_becomes_hyphen(raw, symbol):
     assert tickers.normalise_ticker(raw) == symbol
+
+# --- company name (same response as the check) -------------------------------
+
+def test_company_name_from_the_same_request(monkeypatch):
+    fake = provider_returns(meta={**US_EQUITY_META, "longName": " Rivian  Automotive, Inc. ",
+                                  "shortName": "Rivian Automotive, Inc."})
+    monkeypatch.setattr(tickers, "_fetch_market_metadata", fake)
+    assert tickers.validate_ticker("RIVN")
+    assert tickers.company_name("rivn") == "Rivian Automotive, Inc."
+    assert tickers.check_ticker("RIVN").name == "Rivian Automotive, Inc."
+    assert fake.calls == ["RIVN"]                       # the name costs no extra request
+
+
+def test_company_name_without_fetch_only_reads_the_cache(monkeypatch):
+    fake = provider_returns(meta={**US_EQUITY_META, "longName": "Apple Inc."})
+    monkeypatch.setattr(tickers, "_fetch_market_metadata", fake)
+    assert tickers.company_name("AAPL", fetch=False) is None and fake.calls == []
+    assert tickers.company_name("AAPL") == "Apple Inc."
+    assert tickers.company_name("AAPL", fetch=False) == "Apple Inc."
+
+
+@pytest.mark.parametrize("meta", [US_EQUITY_META, {**US_EQUITY_META, "longName": "  "},
+                                  {**US_EQUITY_META, "instrumentType": "ETF",
+                                   "longName": "SPDR S&P 500"}])
+def test_company_name_none_without_a_name_or_for_a_rejected_ticker(monkeypatch, meta):
+    monkeypatch.setattr(tickers, "_fetch_market_metadata", provider_returns(meta=meta))
+    assert tickers.company_name("SPY") is None
+
+
+def test_company_name_waits_after_a_provider_failure(monkeypatch):
+    monkeypatch.setattr(tickers, "_fetch_market_metadata",
+                        provider_raises(curl_exceptions.Timeout("t")))
+    assert tickers.company_name("AAPL") is None
+    fake = provider_returns(meta={**US_EQUITY_META, "longName": "Apple Inc."})
+    monkeypatch.setattr(tickers, "_fetch_market_metadata", fake)
+    assert tickers.company_name("AAPL") is None and fake.calls == []   # not asked again yet
+    assert tickers.validate_ticker("AAPL")                             # validation still asks
+    assert tickers.company_name("AAPL") == "Apple Inc."
+    assert tickers.company_name("not a ticker") is None

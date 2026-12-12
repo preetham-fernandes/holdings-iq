@@ -2,7 +2,8 @@
 
 CONTRACT: section 4 (metrics), section 8 (Fundamentals result), section 2 (provenance).
 Network access is kept in _fetch_yfinance and filings.get_annual_eps, so the calculations
-can be tested offline. Failures return None and are logged. Nothing raises.
+can be tested offline. "history" holds the same metrics for up to 3 past fiscal years from
+the same statements (no extra request), for the "If these rules had been in place" table. Failures return None and are logged. Nothing raises.
 Not done yet: the fallback cache (CONTRACT section 3) is added in the next step.
 """
 import logging
@@ -13,7 +14,8 @@ import yfinance as yf
 
 from config.metrics import METRIC_NAMES
 from src.analysis.metric_calcs import (
-    growth, is_one_year_apart, is_same_period, iso_date, number, ratio, total_debt, ttm_sum)
+    growth, is_one_year_apart, is_same_period, iso_date, negative_equity_notes, number, ratio,
+    total_debt, ttm_sum)
 from src.data_sources.filings import get_annual_eps
 from src.validation.tickers import normalise_ticker
 
@@ -27,6 +29,7 @@ CURRENT_DEBT = "Current Debt"
 LONG_TERM_DEBT = "Long Term Debt"
 REPORTED_TOTAL_DEBT = "Total Debt"
 SHARES = "Ordinary Shares Number"
+HISTORY_YEARS = 3   # past fiscal years shown under the rule check (Yahoo gives about 4 years)
 
 
 def _fetch_yfinance(ticker):
@@ -174,7 +177,61 @@ def _calculate(ticker, income, balance, quarterly, market_cap):
     for name, used in fallbacks.items():
         if used and name not in notes:
             notes[name] = fallback_text[name]
+    for name, text in negative_equity_notes(net_income, equity).items():
+        if metrics[name] is not None:   # the figure is kept; the note says how to read it
+            notes[name] = f"{notes[name]} {text}" if name in notes else text
     return metrics, notes, fiscal_year_end, used_edgar
+
+
+def _year_metrics(income, balance, year, previous):
+    """(metrics, notes) of one past fiscal year from the annual statements (CONTRACT
+    section 8, history). Same formulas as section 4, except EPS is net income / year-end
+    ordinary shares (no 10-K lookup per year) and P/E is None (no past market cap). notes
+    only says when shareholders' equity was negative."""
+    revenue_row = next((row for row in REVENUE_ROWS if _value(income, row, year) is not None),
+                       None)
+    balance_now = _matching_column(balance, year)
+    balance_before = _matching_column(balance, previous)
+    net_income = _value(income, NET_INCOME, year)
+    revenue = _value(income, revenue_row, year)
+    equity = _value(balance, EQUITY, balance_now)
+    debt, _ = total_debt(_value(balance, CURRENT_DEBT, balance_now),
+                         _value(balance, LONG_TERM_DEBT, balance_now),
+                         _value(balance, REPORTED_TOTAL_DEBT, balance_now))
+    metrics = {
+        "revenue_growth": growth(revenue, _value(income, revenue_row, previous)),
+        "eps_growth": growth(ratio(net_income, _value(balance, SHARES, balance_now)),
+                             ratio(_value(income, NET_INCOME, previous),
+                                   _value(balance, SHARES, balance_before))),
+        "net_margin": ratio(net_income, revenue),
+        "roe": ratio(net_income, equity),
+        "debt_to_equity": ratio(debt, equity),
+        "trailing_pe": None,
+    }
+    notes = {name: text for name, text in negative_equity_notes(net_income, equity).items()
+             if metrics[name] is not None}
+    return metrics, notes
+
+
+def _history(income, balance):
+    """Past fiscal years, newest first: [{"fiscal_year_end": "YYYY-MM-DD", "metrics",
+    "notes"}].
+    Up to HISTORY_YEARS years before the latest one. Growth needs the year before; when it
+    is missing (the oldest year) growth is None."""
+    income, balance = _by_date(income), _by_date(balance)
+    if income is None or balance is None:
+        return []
+    years = list(income.columns)
+    history = []
+    for position, year in enumerate(years[1:HISTORY_YEARS + 1], start=1):
+        previous = years[position + 1] if position + 1 < len(years) else None
+        if previous is not None and not is_one_year_apart(year, previous):
+            previous = None
+        metrics, notes = _year_metrics(income, balance, year, previous)
+        history.append({"fiscal_year_end": iso_date(year),
+                        "metrics": {name: metrics[name] for name in METRIC_NAMES},
+                        "notes": notes})
+    return history
 
 
 def get_fundamentals(ticker):
@@ -184,18 +241,25 @@ def get_fundamentals(ticker):
         logger.warning("get_fundamentals: %r is not a valid ticker format.", ticker)
         return None
     try:
-        calculated = _calculate(symbol, *_fetch_yfinance(symbol))
+        statements = _fetch_yfinance(symbol)
+        calculated = _calculate(symbol, *statements)
     except Exception as exc:
         logger.warning("get_fundamentals for %s failed: %s: %s", symbol, type(exc).__name__, exc)
         return None
     if calculated is None:
         return None
+    try:
+        history = _history(statements[0], statements[1])
+    except Exception as exc:   # the past years are extra: never lose the latest figures
+        logger.info("History for %s failed: %s: %s", symbol, type(exc).__name__, exc)
+        history = []
     metrics, notes, fiscal_year_end, used_edgar = calculated
     return {
         "ticker": symbol,
         "metrics": {name: metrics.get(name) for name in METRIC_NAMES},
         "notes": {name: notes[name] for name in METRIC_NAMES if name in notes},
         "fiscal_year_end": iso_date(fiscal_year_end) if fiscal_year_end else None,
+        "history": history,
         "source": "yfinance + SEC EDGAR" if used_edgar else "yfinance",
         "data_mode": "live",
         "as_of": datetime.now(timezone.utc).isoformat(timespec="seconds"),

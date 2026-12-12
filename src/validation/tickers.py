@@ -4,11 +4,13 @@ Public contract (CONTRACT §9): validate_ticker(ticker: str) -> bool.
 CONTRACT §1: tickers are trimmed of whitespace and stored uppercase.
 
 check_ticker() gives the internal diagnostic, so a provider outage is never
-reported as proof that a symbol does not exist.
+reported as proof that a symbol does not exist. company_name() reads the company name from
+the same response.
 """
 import logging
 import re
 import threading
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 
@@ -42,6 +44,8 @@ PROVIDER_FAILURES = {PROVIDER_TIMEOUT, PROVIDER_RATE_LIMITED, PROVIDER_ERROR}
 # Outcomes the provider confirmed are kept for the session to avoid repeat requests.
 # Provider failures are never stored, so the next call tries again.
 _confirmed = {}
+_name_failed_at = {}       # {symbol: time.time()} of a failed check made for company_name
+NAME_RETRY_SECONDS = 300
 
 
 @dataclass(frozen=True)
@@ -49,6 +53,7 @@ class TickerCheck:
     symbol: str | None
     status: str
     detail: str = ""
+    name: str | None = None   # company name from Yahoo's chart metadata (longName)
 
     @property
     def is_valid(self):
@@ -132,6 +137,14 @@ def classify_market_data(prices, meta):
     return VALID, f"exchange={meta.get('exchangeName')!r}"
 
 
+def _clean_name(value):
+    """Company name without extra spaces, or None. Yahoo's longName ("Rivian Automotive,
+    Inc.") reads better than shortName ("Coca-Cola Company (The)")."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return " ".join(value.split())
+
+
 def check_ticker(ticker):
     """Full diagnostic. Never raises."""
     symbol = normalise_ticker(ticker)
@@ -139,12 +152,14 @@ def check_ticker(ticker):
         return TickerCheck(None, MALFORMED, f"input {ticker!r}")
     if symbol in _confirmed:
         return _confirmed[symbol]
+    name = None
     try:
         prices, meta = _fetch_market_metadata(symbol)
         status, detail = classify_market_data(prices, meta)
+        name = _clean_name(meta.get("longName"))
     except Exception as exc:
         status, detail = _classify_exception(exc), f"{type(exc).__name__}: {exc}"
-    result = TickerCheck(symbol, status, detail)
+    result = TickerCheck(symbol, status, detail, name)
     if status in PROVIDER_FAILURES:
         logger.warning("Could not verify %s (%s): %s", symbol, status, detail)
     else:
@@ -166,6 +181,29 @@ def validate_ticker(ticker):
         return False
 
 
+def company_name(ticker, fetch=True):
+    """Company name of a valid ticker ("Rivian Automotive, Inc."), or None. Uses the same
+    request and session cache as check_ticker, so a ticker already checked costs nothing.
+    fetch=False only reads what is already kept (no network). After a provider failure the
+    name is not asked for again for NAME_RETRY_SECONDS. Never raises."""
+    symbol = normalise_ticker(ticker)
+    if symbol is None:
+        return None
+    result = _confirmed.get(symbol)
+    if result is None:
+        if not fetch or time.time() - _name_failed_at.get(symbol, 0) < NAME_RETRY_SECONDS:
+            return None
+        try:
+            result = check_ticker(symbol)
+        except Exception:  # defensive: a name is never worth an error on the page
+            logger.exception("Unexpected error getting the name of %r", ticker)
+            return None
+        if result.status in PROVIDER_FAILURES:
+            _name_failed_at[symbol] = time.time()
+    return result.name if result.is_valid else None
+
+
 def clear_validation_cache():
     """Forget confirmed outcomes (used by tests)."""
     _confirmed.clear()
+    _name_failed_at.clear()

@@ -31,8 +31,21 @@ def gemini_key_present():
     return _get_key() is not None
 
 
-def call_gemini(prompt):
-    """Send one prompt to Gemini. Returns the reply text, or None on any failure."""
+def _config(system, json_output, temperature):
+    """Generation settings, or None to call Gemini with its defaults (as before)."""
+    if system is None and not json_output and temperature is None:
+        return None
+    return types.GenerateContentConfig(
+        system_instruction=system, temperature=temperature,
+        response_mime_type="application/json" if json_output else None)
+
+
+def call_gemini(prompt, system=None, json_output=False, temperature=None):
+    """Send one prompt to Gemini. Returns the reply text, or None on any failure.
+
+    Optional: system (the system message: fixed instructions kept apart from the prompt),
+    json_output (ask for a JSON reply) and temperature (0 for repeatable answers).
+    Without them the call is exactly as before."""
     key = _get_key()
     if key is None:
         logger.error("Gemini call skipped: %s is not set in .env.", KEY_NAME)
@@ -43,7 +56,12 @@ def call_gemini(prompt):
     try:
         options = types.HttpOptions(timeout=TIMEOUT_SECONDS * 1000)
         with genai.Client(api_key=key, http_options=options) as client:
-            response = client.models.generate_content(model=MODEL_NAME, contents=prompt)
+            config = _config(system, json_output, temperature)
+            if config is None:
+                response = client.models.generate_content(model=MODEL_NAME, contents=prompt)
+            else:
+                response = client.models.generate_content(model=MODEL_NAME, contents=prompt,
+                                                          config=config)
         text = response.text
     except Exception as exc:
         logger.error("Gemini call failed (%s): %s",

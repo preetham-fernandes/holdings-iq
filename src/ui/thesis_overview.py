@@ -17,12 +17,14 @@ from src.ui.results_pages import (
     broken_rules, check_all, render_alerts, render_refresh_row, result_label)
 from src.ui.thesis_help import position
 from src.ui.thesis_history import rules_text, when
+from src.validation.tickers import company_name
 
 LAST_RESULTS_KEY = "last_rule_results"   # shown greyed out while rules are re-checked
 LAST_ALERTS_KEY = "last_alerts"
 LAST_BROKEN_KEY = "last_broken_rules"
 ANCHOR = "all-theses"
 GREY = "color: #9aa0a6"
+RESULT_WIDTH = 160   # px: "Pass with missing data" stays readable next to the Company column
 
 
 def render_event_alerts(actions, filings, labels, today):
@@ -61,7 +63,7 @@ def render_overview(latest, held):
     checks, actions, filings, today = {}, {}, {}, today_utc()
 
     def draw(_=None):
-        rows = [{"Ticker": ticker,
+        rows = [{"Ticker": ticker, "Company": company_name(ticker, fetch=False) or "",
                  "Result": (result_label(checks[ticker]) if ticker in checks
                             else previous.get(ticker, "Checking...")),
                  "Next event": (next_event_text(actions[ticker]) if ticker in actions
@@ -76,6 +78,8 @@ def render_overview(latest, held):
             GREY if column in done and row["Ticker"] not in done[column] else ""
             for column in row.index], axis=1)
         table_slot.dataframe(table, hide_index=True, column_config={
+            "Company": st.column_config.TextColumn(width="medium"),
+            "Result": st.column_config.TextColumn(width=RESULT_WIDTH),
             "Alerts": st.column_config.TextColumn(width="medium"),
             "Position": st.column_config.TextColumn(width="medium"),
             "Next event": st.column_config.TextColumn(width="medium")})

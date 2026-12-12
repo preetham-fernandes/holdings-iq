@@ -15,6 +15,7 @@ from src.analysis.rule_checker import (
 from src.analysis.alerts import breached_rules
 from src.data_sources.fundamentals import get_fundamentals
 from src.ui import events_panel
+from src.validation.tickers import company_name
 
 CACHE_SECONDS = 3600
 RETRY_FAILED_AFTER = 300
@@ -97,6 +98,8 @@ def check_all(latest, bar_slot, on_progress=None):
         if fetching:
             bar_slot.progress((number - 1) / len(latest),
                               text=f"Checking rules: {ticker} ({number} of {len(latest)})")
+        if fetching:   # same Yahoo request as validation; kept for the session
+            company_name(ticker)
         results[ticker] = check_thesis(record)
         if on_progress:
             on_progress(results)

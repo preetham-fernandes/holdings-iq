@@ -2,6 +2,8 @@
 pytest. Needs EDGAR_IDENTITY in .env. Run manually from the repo root:
     python tests/live_smoke_fundamentals.py
 Compare eps_growth and trailing_pe with the 4 Dec probe (probe_output_3) printed alongside.
+The past fiscal years ("history") are printed under each ticker; RIVN's should match the
+11 Dec probe: revenue growth 167.43% (FY2023), 12.09% (FY2024); net margin -407.24% (FY2022).
 """
 import logging
 import sys
@@ -33,4 +35,7 @@ for ticker, (probe_eps, probe_pe) in PROBE.items():
     print(f"{ticker:6} FY {r['fiscal_year_end']} | {r['source']:<20} | "
           + " ".join(f"{k}={show(v)}" for k, v in m.items()))
     print(f"{'':6} probe 4 Dec: eps_growth={probe_eps} trailing_pe={probe_pe}")
+    for year in r["history"]:   # past years for "If these rules had been in place"
+        print(f"{'':6} past FY {year['fiscal_year_end']} | "
+              + " ".join(f"{k}={show(v)}" for k, v in year["metrics"].items()))
 print(get_fundamentals("ZZZZZ"), get_fundamentals("not a ticker"))
