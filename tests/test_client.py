@@ -113,3 +113,64 @@ def test_empty_reply_returns_none(monkeypatch, tmp_path, text):
     write_env(tmp_path, "GEMINI_API_KEY=k\n")
     install_fake(monkeypatch, text=text)
     assert client.call_gemini("hello") is None
+
+# --- busy Gemini: one retry, then a reason the page can show ----------------------------
+
+class _Busy(Exception):
+    """Like google.genai.errors.ServerError: the HTTP status is in .code."""
+    def __init__(self, code):
+        super().__init__(f"{code} UNAVAILABLE. The model is overloaded.")
+        self.code = code
+
+
+def install_flaky(monkeypatch, errors, text="ok"):
+    """Each new client raises the next error in errors, then returns text."""
+    calls = []
+
+    class Fake:
+        def __init__(self, api_key=None, http_options=None):
+            self.models = self
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def generate_content(self, model, contents):
+            calls.append(contents)
+            if len(calls) <= len(errors):
+                raise errors[len(calls) - 1]
+            return _Response(text)
+
+    monkeypatch.setattr(client.genai, "Client", Fake)
+    monkeypatch.setattr(client.time, "sleep", lambda seconds: None)   # tests do not wait
+    return calls
+
+
+@pytest.mark.parametrize("code", [503, 429])
+def test_busy_error_is_tried_once_more(monkeypatch, tmp_path, code):
+    write_env(tmp_path, "GEMINI_API_KEY=k\n")
+    calls = install_flaky(monkeypatch, [_Busy(code)], text="done")
+    assert client.call_gemini("hello") == "done"
+    assert len(calls) == 2 and client.last_failure() is None
+
+
+def test_busy_twice_returns_none_and_says_busy(monkeypatch, tmp_path):
+    write_env(tmp_path, "GEMINI_API_KEY=k\n")
+    calls = install_flaky(monkeypatch, [_Busy(503), _Busy(503)])
+    assert client.call_gemini("hello") is None
+    assert len(calls) == 2 and client.last_failure() == client.BUSY
+
+
+def test_other_errors_are_not_retried(monkeypatch, tmp_path):
+    write_env(tmp_path, "GEMINI_API_KEY=k\n")
+    calls = install_flaky(monkeypatch, [ValueError("bad request")])
+    assert client.call_gemini("hello") is None
+    assert len(calls) == 1 and client.last_failure() == client.FAILED
+
+
+def test_busy_is_recognised_from_the_message_too():
+    assert client.is_busy(RuntimeError("503 UNAVAILABLE. high demand"))
+    assert client.is_busy(RuntimeError("429 RESOURCE_EXHAUSTED"))
+    assert not client.is_busy(RuntimeError("400 INVALID_ARGUMENT"))

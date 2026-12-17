@@ -1,28 +1,31 @@
 """HoldingsIQ - entry point. Start with: streamlit run app.py"""
 import logging
-from src.llm.client import gemini_key_present
+
 import streamlit as st
 
+from src.llm.client import gemini_key_present
 from src.storage.portfolio_store import initialize_portfolio
 from src.storage.thesis_store import initialize_theses
-from src.ui.input_pages import render_portfolio_page
 from src.ui import sidebar_alerts
-from src.ui.sidebar_alerts import PAGE_KEY
-from src.ui.thesis_pages import render_thesis_page
+from src.ui.input_pages import render_portfolio_page
+from src.ui.navigation import (
+    PAGE_KEY, PORTFOLIO_PAGE, STOCK_PAGE, THESIS_PAGE, apply_requested_page)
 from src.ui.stock_page import render_stock_page
+from src.ui.thesis_pages import render_thesis_page
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 
-# Only implemented pages are listed. Later stages add entries here.
-PAGES = {"Portfolio": render_portfolio_page, "Stock": render_stock_page,
-         "Thesis": render_thesis_page}
+PAGES = {PORTFOLIO_PAGE: render_portfolio_page, STOCK_PAGE: render_stock_page,
+         THESIS_PAGE: render_thesis_page}
+
 
 def render_sidebar():
     """App name, navigation, a slot for alerts (filled after the page) and informational
-    (non-blocking) system status. The radio has a key so the alerts can switch pages."""
+    (non-blocking) system status. The radio has a key so buttons can switch pages."""
+    apply_requested_page()   # a page asked for after a save (navigation.request_page)
     st.sidebar.title("HoldingsIQ")
     page = st.sidebar.radio("Navigation", list(PAGES), key=PAGE_KEY)
     st.sidebar.divider()

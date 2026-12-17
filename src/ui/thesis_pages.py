@@ -1,5 +1,7 @@
-"""Thesis page: open or write a thesis, its rule check and version history, the overview of
-all theses with their results, and clear/reset.
+"""Thesis page: write a new thesis, the overview of all theses with their results (a row
+opens the stock on the Stock page), and clear/reset. The thesis form (new thesis or a new
+version) and the Rule check tab are also used by the Stock page, where an existing thesis
+is opened.
 
 Rules are entered by hand or suggested from the thesis text with Gemini (thesis_ai.py).
 The past years of the rule check are in past_years.py; earnings, dividends and SEC filings
@@ -11,34 +13,27 @@ import pandas as pd
 import streamlit as st
 
 from config.metrics import ALLOWED_OPERATORS, METRIC_NAMES, METRICS
-from src.data_sources.company_list import company_list, picker_options, ticker_from_option, option_label
+from src.data_sources.company_list import company_list, picker_options
 from src.storage.portfolio_store import load_portfolio
 from src.storage.thesis_store import (
     clear_theses, latest_by_ticker, load_theses, reset_theses_to_demo, save_thesis,
     status_mismatch, validate_thesis)
-from src.analysis.alerts import earnings_soon, earnings_text, filing_text, important_filings
-from src.analysis.event_calcs import next_event, today_utc
-from src.analysis.rule_checker import RESULT_REVIEW, overall_result
-from src.ui import events_panel
-from src.ui.events_tab import render_events_tab
-from src.ui.results_pages import COLOURS, checked, render_rule_check
+from src.analysis.rule_checker import RESULT_REVIEW
 from src.ui import thesis_ai
+from src.ui.company_picker import prefill, render_company_picker
+from src.ui.navigation import PREFILL_KEY, RULE_TAB, STOCK_PAGE, request_page
 from src.ui.past_years import render_past_years
-from src.ui.thesis_history import render_history, when
-from src.ui.thesis_help import render_rules_guide, render_status_mismatch
+from src.ui.results_pages import render_rule_check
+from src.ui.thesis_help import render_rules_guide
+from src.ui.thesis_history import when
 from src.ui.thesis_overview import ANCHOR as OVERVIEW_ANCHOR, render_overview
 from src.validation.thesis_rules import (
     STATUSES, from_display, is_percent, to_display)
-from src.validation.tickers import company_name, normalise_ticker
+from src.validation.tickers import normalise_ticker
 
 FLASH_KEY = "thesis_messages"
 CONFIRM_KEY = "confirm_manage_theses"
-SELECT_KEY = "thesis_select"
-PENDING_KEY = "thesis_pending_select"
-NEW = "+ New thesis"
 NOT_SAVED = " Nothing was saved."
-TAB_KEY = "thesis_tab"
-TABS = ["Thesis", "Rule check", "Events and filings", "Version history"]
 TOP_ANCHOR = "investment-theses"
 EVENTS_PLACEHOLDER_HEIGHT = 600
 SMOOTH_SCROLL = "<style>[data-testid='stMain'] { scroll-behavior: smooth; }</style>"
@@ -49,7 +44,6 @@ METRIC_OPTION = {m: f"{METRICS[m]['label']} ({'%' if is_percent(m) else 'x'})"
 OPTION_METRIC = {option: m for m, option in METRIC_OPTION.items()}
 PICK_KEY = "thesis_company_pick"
 TYPED_KEY = "thesis_typed_ticker"
-PREFILL_KEY = "thesis_prefill_ticker"   # set by "Write a thesis for X" on the Stock page
 
 
 def _flash(*messages):
@@ -57,33 +51,13 @@ def _flash(*messages):
     st.session_state[FLASH_KEY] = list(messages)
 
 
-def _show_flash():
+def show_flash():
+    """Messages kept by _save. Shown on the Thesis page and on the Stock page."""
     for kind, text in st.session_state.pop(FLASH_KEY, []):
         getattr(st, kind)(text)
 
 
-# --- choosing and editing a thesis -----------------------------------------
-def _prefill(ticker, companies, options):
-    """Fill the picker (or, for a ticker that is not in the list, the typed box) with the
-    ticker sent from the Stock page. Runs before the two widgets are drawn."""
-    label = option_label(ticker, dict(companies).get(ticker))
-    if label in options:
-        st.session_state[PICK_KEY] = label
-        st.session_state[TYPED_KEY] = ""
-    else:
-        st.session_state[PICK_KEY] = None
-        st.session_state[TYPED_KEY] = ticker
-
-def render_selector(latest):
-    options = [NEW] + list(latest)
-    pending = st.session_state.pop(PENDING_KEY, None)
-    if pending in options:
-        st.session_state[SELECT_KEY] = pending
-    elif st.session_state.get(SELECT_KEY) not in options:
-        st.session_state[SELECT_KEY] = NEW
-    choice = st.selectbox("Open a thesis", options, key=SELECT_KEY)
-    return None if choice == NEW else latest[choice]
-
+# --- the thesis form ---------------------------------------------------------
 
 def _editor_table(rules):
     rows = [{"Metric": METRIC_OPTION[r["metric"]], "Operator": r["operator"],
@@ -133,7 +107,7 @@ def _save(draft, current, latest):
         return
     if current is None and normalise_ticker(draft["ticker"]) in latest:
         st.error(f"{normalise_ticker(draft['ticker'])} already has a thesis. "
-                 "Open it from 'Open a thesis' to edit it." + NOT_SAVED)
+                 "Open it from All theses below to edit it." + NOT_SAVED)
         return
     with st.spinner("Checking thesis..."):
         clean, result = validate_thesis(draft)
@@ -150,37 +124,33 @@ def _save(draft, current, latest):
         messages = [("success", f"Saved {saved['ticker']} thesis, version {saved['version']}.")]
     holdings = load_portfolio()
     held = {h["ticker"] for h in holdings} if holdings is not None else set()
-    shown_above = status_mismatch(saved["ticker"], saved["status"], held)  # has its own box
+    # An edited thesis has its own mismatch box above the form, so it is not repeated
+    shown_above = status_mismatch(saved["ticker"], saved["status"], held) if current else None
     messages += [("warning", text) for text in result if text != shown_above]
     _flash(*messages)
     thesis_ai.forget("new" if current is None else f"{current['ticker']}_{current['version']}")
-    st.session_state[PENDING_KEY] = saved["ticker"]
+    if current is None:   # a new thesis: show its rule check result on the Stock page
+        request_page(STOCK_PAGE, saved["ticker"], RULE_TAB)
     st.rerun()
 
 
 def _pick_ticker(latest):
     companies = company_list()
-    prefill = st.session_state.pop(PREFILL_KEY, None)
+    ticker = st.session_state.pop(PREFILL_KEY, None)
     if not companies:
-        if prefill:
-            st.session_state[TYPED_KEY] = prefill
+        if ticker:
+            st.session_state[TYPED_KEY] = ticker
         return st.text_input("Ticker", placeholder="AAPL", key=TYPED_KEY)
     holdings = load_portfolio() or []
     options = picker_options(companies, exclude=latest,
                              first=[h["ticker"] for h in holdings])
-    if prefill:
-        _prefill(prefill, companies, options)
-    choice = st.selectbox(
-        "Company or ticker", options, index=None, filter_mode="contains", key=PICK_KEY,
-        placeholder="Type a company name or ticker, like Tesla or TSLA",
-        help="US stocks listed on Nasdaq, NYSE or CBOE. Your holdings without a thesis come "
-             "first. Stocks that already have a thesis are not listed: open them from "
-             "'Open a thesis'.")
-    with st.expander("Not in the list? Type the ticker",
-                     expanded=bool(st.session_state.get(TYPED_KEY))):
-        typed = st.text_input("Ticker", placeholder="TSLA", key=TYPED_KEY,
-                              help="Used instead of the company picked above.")
-    return typed.strip() or ticker_from_option(choice)
+    if ticker:
+        prefill(ticker, companies, options, PICK_KEY, TYPED_KEY)
+    return render_company_picker(
+        options, PICK_KEY, TYPED_KEY,
+        help_text="US stocks listed on Nasdaq, NYSE or CBOE. Your holdings without a thesis "
+                  "come first. Stocks that already have a thesis are not listed: open them "
+                  "from All theses below.")
 
 
 def render_editor(current, latest):
@@ -263,33 +233,6 @@ def render_manage_theses():
                          disabled=not confirmed)
 
 
-def _summary(current):
-    """One line above the tabs: rule check result, next event, and alert badges for
-    earnings within 30 days and important SEC filings of the last 30 days (the filings
-    badge only once filings are kept, so this line never waits for SEC EDGAR)."""
-    ticker, today = current["ticker"], today_utc()
-    result = checked(current)
-    label = overall_result(result[0])
-    actions = events_panel.events_for("actions", ticker)
-    event = next_event(actions, today)
-    name = company_name(ticker)
-    line = f"**{ticker}**" + (f" · {name}" if name else "")
-    line += f" · Rule check :{COLOURS[label]}-badge[{label}]"
-    line += f" · Next: {event['text']}" if event else ""
-    badges = []
-    soon = earnings_soon(actions, today)
-    if soon:
-        badges.append(f":orange-badge[{earnings_text(soon, today)}: review before the results]")
-    found = important_filings(events_panel.cached_only("filings", ticker), today)
-    if found:
-        more = f" +{len(found) - 1} more" if len(found) > 1 else ""
-        badges.append(f":blue-badge[New filing: {filing_text(found[0], today)}{more}]")
-    if badges:
-        line += "  \n" + " ".join(badges)
-    st.markdown(line)
-    return result, label
-
-
 def render_rule_check_tab(current, result):
     """Rule check tab: the rule lines, the past years and, when the thesis needs review,
     Explain with AI. Shared by the Thesis page and the Stock page."""
@@ -309,31 +252,13 @@ def render_lazy(tab, render, loading_text):
             st.caption(loading_text)
 
 
-def render_open_thesis(current, records, latest):
-    """Tabs for the open thesis. The Events tab only loads when it is open, because SEC
-    filings can take a while; the other tabs always run, so unsaved edits in the form are
-    kept when switching tabs."""
-    result, label = _summary(current)
-    thesis_tab, check_tab, events_tab, history_tab = st.tabs(
-        TABS, key=TAB_KEY, on_change="rerun")
-    with thesis_tab:
-        render_editor(current, latest)
-    with check_tab:
-        render_rule_check_tab(current, result)
-    with events_tab:
-        render_lazy(events_tab, lambda: render_events_tab(current, label),
-                    f"Loading events and filings for {current['ticker']}...")
-    with history_tab:
-        render_history(records, current["ticker"])
-
-
 def render_thesis_page():
     st.html(SMOOTH_SCROLL)   # "Jump to all theses" and "Back to top" glide instead of jumping
     st.subheader("Investment theses", anchor=TOP_ANCHOR)
     # Fixed slots keep the page layout the same on every run, so Streamlit updates the
     # table in place instead of showing the previous run's table as a second copy.
     with st.empty().container():
-        _show_flash()
+        show_flash()
     records = load_theses()
     if records is None:
         st.error("Your saved theses could not be read. Use 'Replace all theses with demo "
@@ -343,15 +268,10 @@ def render_thesis_page():
     latest = latest_by_ticker(records)
     holdings = load_portfolio()
     held = {h["ticker"] for h in holdings} if holdings is not None else None
-    current = render_selector(latest)
-    st.caption(f"[Jump to all theses ↓](#{OVERVIEW_ANCHOR})")
-    with st.empty().container():
-        if current is not None:
-            render_status_mismatch(current, held)
-    if current is None:
-        render_editor(None, latest)
-    else:
-        render_open_thesis(current, records, latest)
+    st.markdown("**New thesis**")
+    st.caption(f"To change a thesis, open it from All theses. [Jump to all theses ↓]"
+               f"(#{OVERVIEW_ANCHOR})")
+    render_editor(None, latest)
     render_overview(latest, held)
     render_manage_theses()
     st.caption(f"[↑ Back to top](#{TOP_ANCHOR})")

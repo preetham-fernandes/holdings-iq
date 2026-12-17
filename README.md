@@ -21,7 +21,11 @@ Built for FIN42330 Python for Financial Data Science (Section B). Streamlit webs
    pip install -r requirements.txt
    ```
 
-3. Open the `.env` file in the project folder and fill in the keys (see the next section).
+3. Open the `.env` file in the project folder and fill in the keys (see the next section). If there is no `.env` file (for example after cloning from GitHub), copy the template first:
+
+   ```
+   cp .env.example .env             # Windows: copy .env.example .env
+   ```
 
 4. Start the website:
 
@@ -32,6 +36,14 @@ Built for FIN42330 Python for Financial Data Science (Section B). Streamlit webs
    It opens at http://localhost:8501.
 
 An internet connection is needed (the app reads live data). The app starts with a demo portfolio and demo theses, so it is not empty on first run.
+
+## Run the tests
+
+```
+python -m pytest -q
+```
+
+Use `python -m pytest` (not plain `pytest`), so Python finds the `src` package from the project folder. The tests replace every data source with stand-ins, so they need no internet and no keys, and they never touch your saved portfolio or theses.
 
 ## Keys in the `.env` file
 
@@ -58,8 +70,8 @@ A missing key never crashes the app. The feature that needs it says which key to
 - `docs/ARCHITECTURE.md` explains what happens where, why and how.
 - `docs/REPORT_NOTES.md` is organised by the report template.
 - `docs/AI_REFLECTION_LOG.md` records concrete cases where AI helped and where it fell short while building the app.
-- `CONTRACT.md` lists the exact names and shapes of the data passed between files.
-- `HoldingsIQ_Project_Specification.md` is the project specification.
+- `docs/CONTRACT.md` lists the exact names and shapes of the data passed between files.
+- `docs/PROJECT_SPECS.md` is the project specification.
 
 ## Important limitations
 

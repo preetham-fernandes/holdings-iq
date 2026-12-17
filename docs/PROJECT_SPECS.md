@@ -56,7 +56,7 @@ Current scope includes:
 - Data is fetched live when the app runs. For price, price history, sector and news, a copy of the last successful response is also saved in `data/cache/`.
 - Keys in `.env`: `GEMINI_API_KEY`, `FINNHUB_API_KEY`, `MARKETAUX_API_KEY`, `EDGAR_IDENTITY`. A missing key disables only the feature that needs it, and the page says which key to add.
 - The LLM (Gemini API) thesis conversion may only use the allowed metrics and must return JSON that is validated. The breach explanation must return JSON, and any number in it must appear in the facts it was given.
-- `st.cache_data` is used to limit repeated fetching. Lifetimes are listed in `CONTRACT.md`.
+- `st.cache_data` is used to limit repeated fetching. Lifetimes are listed in `docs/CONTRACT.md`.
 - Documentation for readers who did not build the code is in `docs/ARCHITECTURE.md` and `docs/REPORT_NOTES.md`.
 - The application must not be built around or overfitted to specific tickers. It must work for any valid US-listed ticker. Demo tickers will be chosen later.
 

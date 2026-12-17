@@ -57,7 +57,7 @@ These notes follow the structure the assignment asks for in the PDF write-up: (1
 
 | Screenshot | Where | Shows |
 |---|---|---|
-| Portfolio and cards | Portfolio page | Holdings table, holding cards by group with rule check results |
+| Portfolio and Watchlist | Portfolio page | Add a stock with the company picker, one table with shares, cost basis, thesis result and one action per row, Watchlist table |
 | New thesis form | Thesis page | Company picker, status, thesis text, rules table |
 | Rules suggested by AI | Thesis page, after "Suggest rules from text" | Added rules and the messages under the form |
 | All theses overview | Thesis page, lower section | Results, next events, alerts, and the red and yellow alert boxes |
@@ -67,7 +67,7 @@ These notes follow the structure the assignment asks for in the PDF write-up: (1
 | Events and filings | Stock page, Events and filings tab | Coming up, calendar menu, recent activity, filings |
 | News | Stock page, News tab | Company and industry news with sentiment badges and averages |
 | Sidebar alerts | Any page | Alerts summary and Review button |
-| Version history | Stock page, Version history tab | Versions and what changed |
+| Thesis history | Stock page, Thesis history tab | Versions and what changed |
 
 ## 3. Group reflections on AI
 

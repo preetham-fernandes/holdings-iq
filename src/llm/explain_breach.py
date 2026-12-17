@@ -173,13 +173,13 @@ def read_parts(reply):
     return {key: text.strip() for key, text in parts.items()}
 
 
-def explain_breach(thesis, check_table, fiscal_year_end=None, history=None, events=None,news=None):
-    # docstring last line: "history, events and news are lines from rule_history.history_lines,
-    # event_lines and news_lines."
+def explain_breach(thesis, check_table, fiscal_year_end=None, history=None, events=None,
+                   news=None):
     """{"what_changed", "why_it_matters", "look_next"} explaining why the thesis needs
     review, or None when nothing is breached (no call is made), Gemini fails, the reply is
     not the JSON asked for, or it uses a number that is not in the facts.
-    history and events are lines from rule_history.history_lines and event_lines."""
+    history, events and news are lines from rule_history.history_lines, event_lines and
+    news_lines."""
     if not check_table or not any(row["status"] == "breach" for row in check_table):
         return None
     source = facts(thesis, check_table, fiscal_year_end, history, events, news)

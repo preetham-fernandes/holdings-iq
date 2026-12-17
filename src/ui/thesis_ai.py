@@ -11,7 +11,7 @@ import streamlit as st
 
 from src.analysis.event_calcs import today_utc
 from src.analysis.rule_history import history_lines, history_table
-from src.llm.client import gemini_key_present
+from src.llm.client import BUSY, forget_failure, gemini_key_present, last_failure
 from src.llm.explain_breach import event_lines, explain_breach, news_lines
 from src.ui.news_tab import company_news_for, industry_news_for
 from src.llm.thesis_to_rules import thesis_to_rules
@@ -28,6 +28,7 @@ NO_KEY = ("AI suggestions need a Gemini API key. Add GEMINI_API_KEY to the .env 
 NO_TEXT = "Write your thesis first, then Gemini can suggest rules from it."
 FAILED = ("Couldn't reach Gemini right now. Your text is safe. Try again in a minute, or "
           "add rules by hand.")
+BUSY_MESSAGE = "Gemini is busy right now. Try again in a minute."
 NOTHING = ("No numbers for the six metrics were found in your text, so nothing was added. "
            "Write numbers as digits, like \"revenue growth above 5%\".")
 
@@ -98,9 +99,12 @@ def suggest(suffix, text, ticker, existing):
         messages, merged = [("warning", NO_KEY)], None
     else:
         with st.spinner("Gemini is reading your thesis..."):
+            forget_failure()
             result = thesis_to_rules(text, ticker or "a US-listed stock")
         if result is None:
-            messages, merged = [("error", FAILED)], None
+            busy = last_failure() == BUSY
+            text = f"{BUSY_MESSAGE} Your text is safe." if busy else FAILED
+            messages, merged = [("warning" if busy else "error", text)], None
         else:
             merged, messages = suggestion_messages({**result, "existing": existing},
                                                    len(existing))
@@ -140,8 +144,9 @@ SECTIONS = (("what_changed", "What changed"),
 NEWS_NOTE = ("Recent company and industry headlines are part of the facts when they are "
              "available. A sentiment word is a reading of a headline, not a fact about the "
              "company.")
-NOT_SHOWN = ("Couldn't explain this right now, or the answer used numbers that are not in "
-             "your figures, so it was not shown. Try again later.")
+NOT_SHOWN = ("The explanation used numbers that are not in your figures, so it was not "
+             "shown. Press Explain with AI to try again.")
+NOT_REACHED = "Couldn't reach Gemini right now. Try again in a minute."
 
 
 def explain_facts(record, result, today):
@@ -177,11 +182,13 @@ def render_explain(record, result):
             return
         with st.spinner("Gemini is writing an explanation..."):
             history, events, news = explain_facts(record, result, today_utc())
+            forget_failure()
             cache[key] = explain_breach(record, table, (data or {}).get("fiscal_year_end"),
                                         history, events, news)
     parts = cache[key]
     if parts is None:
-        st.warning(NOT_SHOWN)
+        reason = last_failure()   # None: Gemini answered, but the answer was not usable
+        st.warning(BUSY_MESSAGE if reason == BUSY else NOT_REACHED if reason else NOT_SHOWN)
         cache.pop(key, None)
         return
     with st.container(border=True):

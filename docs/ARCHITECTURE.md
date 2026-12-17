@@ -1,6 +1,6 @@
 # HoldingsIQ: how it works
 
-This guide explains what happens where, why and how. It is written for readers who did not build the code. For the exact names and shapes of the data passed between files, see `CONTRACT.md`.
+This guide explains what happens where, why and how. It is written for readers who did not build the code. For the exact names and shapes of the data passed between files, see `docs/CONTRACT.md`.
 
 ## 1. What the app does
 
@@ -24,15 +24,17 @@ One design rule runs through everything: **Python decides, the AI only explains.
 
 | Page | What the user does there | Main files |
 |---|---|---|
-| **Portfolio** | Add a holding, see the portfolio table, open any stock from a card (two groups: Portfolio holdings and Watchlist), clear or reset to the demo portfolio | `src/ui/input_pages.py`, `src/ui/holding_cards.py` |
-| **Stock** | See one stock in one place: header, price comparison chart, current figures, thesis, rule check, events and filings, news, version history | `src/ui/stock_page.py` and the files it reuses (section 3) |
-| **Thesis** | Write or edit a thesis, suggest rules with AI, see all theses with their results, next events and alerts | `src/ui/thesis_pages.py`, `thesis_overview.py`, `thesis_ai.py` |
+| **Portfolio** | Add a stock (same company picker as New thesis, then an optional "Write a thesis" button), see one table of holdings with shares, average cost, cost basis, the thesis result and one action per row (Review, Open or Write thesis; rows that need attention first), a Watchlist table, and Manage portfolio (remove one or more holdings, clear, reset to demo) | `src/ui/input_pages.py`, `portfolio_table.py`, `company_picker.py` |
+| **Stock** | See one stock in one place: header, price comparison chart, current figures, thesis (edit it here), rule check, events and filings, news, thesis history | `src/ui/stock_page.py` and the files it reuses (section 3) |
+| **Thesis** | Write a new thesis (suggest rules with AI), see all theses with their results, next events and alerts; each row has a Review or Open button that opens that stock on the Stock page | `src/ui/thesis_pages.py`, `thesis_overview.py`, `thesis_ai.py` |
+
+Moving between pages goes through `src/ui/navigation.py` (page names, the keys that open a stock or prefill New thesis, and the button callbacks), so the pages do not import each other for it. After a new thesis is saved, the Stock page opens on its Rule check tab. Company names come from the SEC list bundled with `edgartools` (`display_name`), so they are never missing while a page loads.
 
 The **sidebar** is on every page. It has the navigation, an Alerts summary (which theses need review, have earnings soon or have a new important filing) with a **Review** button that opens the most urgent stock, and a small system status (storage, Gemini key).
 
 ## 3. The Stock page in detail
 
-The page has a selector at the top (it remembers the last stock you opened) and a header line with the ticker, company name, sector, the latest price with the time it was retrieved, the rule check result and the next event.
+The page has a selector at the top (it remembers the last stock you opened) and a header with the ticker, company name, sector, the latest price with the time it was retrieved, the rule check result, the next event and alert badges (earnings soon, new important filing).
 
 | Tab | Content | Loaded |
 |---|---|---|
@@ -41,7 +43,7 @@ The page has a selector at the top (it remembers the last stock you opened) and 
 | Rule check | Result per rule, past years table, Explain with AI | always |
 | Events and filings | Coming up and recent activity, calendar links | only while selected |
 | News | Company and industry news with sentiment | only while selected |
-| Version history | Every saved version of the thesis | always |
+| Thesis history | Every saved version of the thesis | always |
 
 "Only while selected" means the tab's code runs only when you open it. This keeps the top of the page fast, because SEC filings and news are the slowest parts.
 
@@ -58,7 +60,7 @@ The page has a selector at the top (it remembers the last stock you opened) and 
 | Annual EPS (diluted or basic) | SEC EDGAR, latest 10-K, through the `edgartools` library | `get_annual_eps` | `EDGAR_IDENTITY` |
 | Earnings dates and results, dividends, splits | yfinance | `get_earnings`, `get_corporate_actions` | no |
 | Recent SEC filings | SEC EDGAR | `get_company_filings` | `EDGAR_IDENTITY` |
-| Company list for the thesis form | SEC company and ticker list bundled with `edgartools` (offline) | `company_list` | no |
+| Company list for the pickers, and company names | SEC company and ticker list bundled with `edgartools` (offline) | `company_list`, `display_name` | no |
 | Company news and general news | Finnhub | `get_company_news`, `get_macro_news` | `FINNHUB_API_KEY` |
 | Industry news | Marketaux | `get_industry_news` | `MARKETAUX_API_KEY` |
 | Headline sentiment | FinBERT (`ProsusAI/finbert`), run locally with `transformers` | `add_sentiment` | no |
@@ -104,7 +106,7 @@ The News tab of the Stock page shows company news and industry news (`src/ui/new
 
 1. **Fetch** (`src/data_sources/news.py`). Company news comes from Finnhub for the last 5 days. Industry news comes from Marketaux, filtered by the stock's sector and by US companies, at most 3 articles (the free plan limit). General news (`get_macro_news`) is available for later use and is not shown yet.
 2. **Filter company news** (`src/analysis/news_filter.py`). An article is kept only when (a) the stock's ticker is among the tickers the article is tagged with, (b) it is tagged with at most 3 tickers (otherwise it is a roundup), and (c) the company name (without endings such as Inc. or Corp.) appears in the title or summary, or the ticker appears as a whole uppercase word in the title. Duplicates are removed and at most 6 are shown. Industry news has no further filter.
-3. **Score** (`src/analysis/sentiment.py`). FinBERT reads each headline (title only) and gives a label (positive, negative or neutral) and a score from -1 to +1 (probability of positive minus probability of negative). Each headline is scored once and the score is kept in `data/cache/finbert_scores.json`. If the model cannot load, the article is still shown as "Not scored".
+3. **Score** (`src/data_sources/sentiment.py`). FinBERT reads each headline (title only) and gives a label (positive, negative or neutral) and a score from -1 to +1 (probability of positive minus probability of negative). Each headline is scored once and the score is kept in `data/cache/finbert_scores.json`. If the model cannot load, the article is still shown as "Not scored".
 4. **Summarise**. The average score per group is shown only when at least 3 headlines are scored.
 5. **Use in the AI explanation**. When the investor presses Explain with AI, the 3 newest company headlines and the 2 newest industry headlines are added to the facts, each with its date, source, headline and sentiment as a word (never the score).
 
@@ -116,9 +118,9 @@ Sentiment is a reading of a headline, not a fact about the company. A headline a
 |---|---|---|---|
 | Suggest rules from text | Gemini API | `src/llm/thesis_to_rules.py`, button in the thesis form | only when the user presses the button |
 | Explain with AI | Gemini API | `src/llm/explain_breach.py`, Rule check tab | only when the user presses the button, and only for a thesis that needs review |
-| Headline sentiment | FinBERT, local | `src/analysis/sentiment.py` | when the News tab needs scores |
+| Headline sentiment | FinBERT, local | `src/data_sources/sentiment.py` | when the News tab needs scores |
 
-Gemini calls use a fixed system message, temperature 0 and JSON reply mode, and the model and SDK are set once in `src/llm/client.py`. There are no background AI calls, so cost stays low.
+Gemini calls use a fixed system message, temperature 0 and JSON reply mode, and the model and SDK are set once in `src/llm/client.py`. There are no background AI calls, so cost stays low. When Gemini is busy (503 "high demand") or the free-tier limit is hit (429), the call is tried once more after 2 seconds; if it still fails, the page says "Gemini is busy right now. Try again in a minute." instead of a general error.
 
 **Suggest rules from text.** Gemini proposes rules (metric, operator, value) from the thesis. Python then checks every proposal: the metric must be one of the six, the operator allowed, the value finite, and **the number must be written in the thesis text**. Percentages are converted to decimals, and debt to equity written as a percentage is divided by 100 (with a note shown). A proposal that fails is listed with a reason. Nothing is saved automatically: the rules are added to the table for the user to check and save. Known limit: numbers must be written as digits ("20", not "twenty").
 
@@ -162,20 +164,21 @@ data/
 src/
   data_sources/             Everything that goes to the internet
     price.py, price_history.py, sector.py, fundamentals.py, filings.py (annual EPS),
-    events.py, company_filings.py, news.py, company_list.py
+    events.py, company_filings.py, news.py, sentiment.py (FinBERT), company_list.py
   validation/               tickers.py (ticker checks, company names), thesis_rules.py (rule validity, wording)
   analysis/                 Pure calculations, no internet and no screen code
     metric_calcs.py, rule_checker.py, rule_history.py, event_calcs.py, alerts.py,
-    comparison.py, news_filter.py, sentiment.py
+    comparison.py, news_filter.py
   storage/                  portfolio_store.py, thesis_store.py, fallback_cache.py
   llm/                      client.py (Gemini), thesis_to_rules.py, explain_breach.py
   ui/                       Everything drawn on screen
-    input_pages.py, holding_cards.py, stock_page.py, stock_chart.py, news_tab.py,
-    thesis_pages.py, thesis_overview.py, thesis_ai.py, thesis_help.py, thesis_history.py,
-    past_years.py, results_pages.py, events_panel.py, events_tab.py, calendar_links.py,
-    sidebar_alerts.py, live_cache.py
-docs/                       This guide and the report notes
-CONTRACT.md                 Agreed names and shapes of all data passed between files
+    navigation.py, input_pages.py, portfolio_table.py, company_picker.py, stock_page.py,
+    stock_chart.py, news_tab.py, thesis_pages.py, thesis_overview.py, thesis_ai.py,
+    thesis_help.py, thesis_history.py, past_years.py, results_pages.py, events_panel.py,
+    events_tab.py, calendar_links.py, sidebar_alerts.py, live_cache.py
+tests/                      Automated tests (python -m pytest), all offline
+docs/                       This guide, CONTRACT.md (agreed names and shapes of all data
+                            passed between files), PROJECT_SPECS.md, report notes, AI log
 ```
 
 The layers only depend on each other in one direction: **UI -> analysis and storage -> data sources**. Calculations in `analysis/` are pure functions (same input, same output, no internet), which makes them easy to explain and to test. Each file has one purpose, and shared logic is reused by importing it rather than copying it.

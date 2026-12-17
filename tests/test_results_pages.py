@@ -1,7 +1,7 @@
-"""Rule checks and events on the Thesis page, run headless with Streamlit AppTest.
-get_fundamentals, get_corporate_actions and get_company_filings are replaced with fakes and
-the data files go to a temporary folder, so no internet is needed and data/user/ is not
-touched."""
+"""The Thesis page and the Stock page (rule checks, events, thesis form, AI), run headless
+with Streamlit AppTest. Every data source (fundamentals, events and filings, price, price
+history, sector, news, FinBERT, company names) is replaced with a fake and the data files go
+to a temporary folder, so no internet is needed and data/user/ is not touched."""
 from datetime import date
 from pathlib import Path
 
@@ -53,6 +53,24 @@ FILINGS = {"RIVN": [{"date": "2026-12-09", "form": "8-K", "items": ["3.02", "9.0
                      "url": "https://www.sec.gov/rivn-index.html"}]}
 
 
+def offline_stock_page(monkeypatch):
+    """No price, price history, sector or news (the Stock page says so), and FinBERT is
+    never loaded."""
+    import src.ui.news_tab as news_tab
+    import src.ui.stock_chart as stock_chart
+    for name in ("get_price", "get_price_history", "get_sector"):
+        monkeypatch.setattr(stock_chart, name, lambda symbol: None)
+    for name in ("get_company_news", "get_industry_news"):
+        monkeypatch.setattr(news_tab, name, lambda key: None)
+    for name in ("finnhub_key_present", "marketaux_key_present"):
+        monkeypatch.setattr(news_tab, name, lambda: False)
+    monkeypatch.setattr(news_tab, "add_sentiment", lambda articles: articles)
+    for cached in (stock_chart._cached_history, stock_chart._cached_price,
+                   stock_chart._cached_sector, news_tab._cached_company,
+                   news_tab._cached_industry, news_tab._cached_scores):
+        cached.clear()
+
+
 @pytest.fixture
 def app(tmp_path, monkeypatch):
     for store, name in ((portfolio_store, "portfolio.json"), (thesis_store, "theses.json")):
@@ -97,12 +115,18 @@ def app(tmp_path, monkeypatch):
     import src.ui.thesis_overview as thesis_overview
     import src.ui.thesis_pages as thesis_pages
     import src.ui.thesis_ai as thesis_ai
-    for module in (events_panel, events_tab, sidebar_alerts, thesis_overview, thesis_pages,
+    import src.ui.stock_page as stock_page
+    for module in (events_panel, events_tab, sidebar_alerts, thesis_overview, stock_page,
                    thesis_ai):
         monkeypatch.setattr(module, "today_utc", lambda: TODAY)   # tests do not age
-    for module in (results_pages, thesis_overview, thesis_pages):     # no Yahoo for names
+    for module in (results_pages, stock_page):                       # no Yahoo for names
         monkeypatch.setattr(module, "company_name", lambda t, fetch=True: NAMES.get(t))
-    monkeypatch.setattr(thesis_pages, "company_list", lambda: COMPANIES)
+    import src.data_sources.company_list as company_list
+    import src.ui.input_pages as input_pages
+    for module in (thesis_pages, input_pages, company_list):   # no SEC list download
+        monkeypatch.setattr(module, "company_list", lambda: COMPANIES)
+    monkeypatch.setattr(company_list, "company_name", lambda t, fetch=True: NAMES.get(t))
+    offline_stock_page(monkeypatch)
     events_panel._cached_actions.clear()
     events_panel._cached_filings.clear()
     at = AppTest.from_file(APP, default_timeout=60).run()
@@ -130,7 +154,7 @@ def test_cached_and_failed_tickers_not_fetched_again(app):
     at, calls = app
     fetched = len(calls)
     assert "KO" not in calls                     # no rules, nothing to fetch
-    at.selectbox[0].set_value("RIVN").run()
+    open_stock(at, "RIVN")
     assert len(calls) == fetched
 
 
@@ -141,18 +165,27 @@ def test_refresh_fetches_again(app):
     assert len(calls) == 2 * fetched
 
 
-def open_tab(at, ticker, tab):
-    at.selectbox[0].set_value(ticker)
-    at.session_state["thesis_tab"] = tab
+def open_stock(at, ticker, tab="Overview"):
+    """The Stock page with this ticker on this tab, as the Open buttons do."""
+    at.session_state["selected_ticker"] = ticker
+    at.session_state["stock_tab"] = tab
+    at.sidebar.radio[0].set_value("Stock")
     return at.run()
+
+
+open_tab = open_stock
+
+
+def header(at):
+    return next(m.value for m in at.markdown if m.value.startswith("**"))
 
 
 def test_open_thesis_shows_each_rule(app):
     at, _ = app
     open_tab(at, "RIVN", "Rule check")
     assert not at.exception
-    assert any("**RIVN** · Rivian Automotive, Inc. · Rule check :red-badge[Needs review]"
-               in m.value for m in at.markdown)
+    assert header(at).startswith("**RIVN** · Rivian Automotive, Inc. · Price not available")
+    assert "Rule check :red-badge[Needs review]" in header(at)
     lines = next(m.value for m in at.markdown if m.value.startswith("- :red["))
     assert lines.split("\n") == ["- :red[Revenue growth > 20%: now 8.00% (breach)]",
                                  "- :red[Net margin > -50%: now -68.00% (breach)]"]
@@ -165,9 +198,10 @@ def test_status_mismatch_label_and_fix(app):
     assert table.loc[table["Ticker"] == "NVDA", "Position"].item() == "Watchlist"
     holdings = portfolio_store.load_portfolio()
     portfolio_store.save_portfolio(holdings + [{"ticker": "NVDA", "shares": 1, "avg_cost": 100}])
-    at.selectbox[0].set_value("NVDA").run()
+    at.run()
     table = at.dataframe[-1].value
     assert table.loc[table["Ticker"] == "NVDA", "Position"].item() == "⚠ Already on Portfolio page"
+    open_stock(at, "NVDA", "Thesis")
     assert any("change the status to purchased" in w.value for w in at.warning)
 
 
@@ -175,7 +209,7 @@ def test_mismatch_warning_shown_once_after_saving(app):
     at, _ = app
     holdings = portfolio_store.load_portfolio()
     portfolio_store.save_portfolio(holdings + [{"ticker": "NVDA", "shares": 1, "avg_cost": 100}])
-    at.selectbox[0].set_value("NVDA").run()
+    open_stock(at, "NVDA", "Thesis")
     at.text_area[0].set_value("Edited.")
     next(b for b in at.button if b.label == "Save thesis").click().run()
     assert any("version 2" in s.value for s in at.success)
@@ -230,12 +264,11 @@ def test_alert_boxes_above_the_table_one_ticker_per_line(app):
 
 def test_summary_badges(app):
     at, _ = app
-    at.selectbox[0].set_value("JPM").run()
-    assert any(":orange-badge[Earnings in 26 days (5 Jan 2027, confirmed): review before the "
-               "results]" in m.value for m in at.markdown)
-    at.selectbox[0].set_value("RIVN").run()
-    assert any(":blue-badge[New filing: Private share sale (9 Dec)]" in m.value
-               for m in at.markdown)
+    open_stock(at, "JPM")
+    assert (":orange-badge[Earnings in 26 days (5 Jan 2027, confirmed): review before the "
+            "results]") in header(at)
+    open_stock(at, "RIVN")
+    assert ":blue-badge[New filing: Private share sale (9 Dec)]" in header(at)
 
 
 def test_sidebar_is_a_short_summary(app):
@@ -252,9 +285,10 @@ def test_review_button_opens_the_most_urgent_thesis_on_its_tab(app):
     button = next(b for b in at.sidebar.button if b.label == "Review RIVN")
     button.click().run()
     assert not at.exception
-    assert at.sidebar.radio[0].value == "Thesis"
-    assert at.selectbox[0].value == "RIVN"
-    assert at.session_state["thesis_tab"] == "Rule check"     # RIVN needs review
+    assert at.sidebar.radio[0].value == "Stock"
+    assert at.session_state["selected_ticker"] == "RIVN"
+    assert at.session_state["stock_tab"] == "Rule check"      # RIVN needs review
+    assert any(c.value.startswith("Opens RIVN on the Stock page.") for c in at.sidebar.caption)
 
 
 def test_events_are_cached_between_reruns(app):
@@ -270,11 +304,12 @@ def markdown_text(at):
 
 def test_summary_line_above_the_tabs(app):
     at, _ = app
-    at.selectbox[0].set_value("AAPL").run()
-    assert any(m.value == "**AAPL** · Apple Inc. · Rule check :green-badge[Pass] · Next: Earnings 28 Jan "
-                          "2027, in 49 days (expected)" for m in at.markdown)
-    assert [t.label for t in at.tabs] == ["Thesis", "Rule check", "Events and filings",
-                                          "Version history"]
+    open_stock(at, "AAPL")
+    assert header(at) == ("**AAPL** · Apple Inc. · Price not available  \nRule check "
+                          ":green-badge[Pass] · Next event: Earnings 28 Jan 2027, in 49 days "
+                          "(expected)")
+    assert [t.label for t in at.tabs] == ["Overview", "Thesis", "Rule check",
+                                          "Events and filings", "News", "Thesis history"]
 
 
 def test_coming_up_with_a_calendar_menu_per_event(app):
@@ -338,7 +373,8 @@ def test_filings_and_buyback(app):
 def test_jump_links(app):
     at, _ = app
     captions = [c.value for c in at.caption]
-    assert "[Jump to all theses ↓](#all-theses)" in captions
+    assert ("To change a thesis, open it from All theses. [Jump to all theses ↓](#all-theses)"
+            in captions)
     assert "[↑ Back to top](#investment-theses)" in captions
 
 
@@ -355,7 +391,7 @@ def test_sidebar_alerts_are_ready_from_cache_after_the_first_load(app):
     # AppTest shares this process, so the caches it filled are visible here, but the
     # session state is not: ready() is checked through a rerun of the app instead.
     loaded = len(at.event_calls)
-    at.selectbox[0].set_value("JPM").run()          # a rerun: nothing new is fetched
+    at.run()                                        # a rerun: nothing new is fetched
     assert len(at.event_calls) == loaded
     assert any("badge[" in m.value for m in at.sidebar.markdown)
     assert callable(sidebar_alerts.ready)
@@ -376,7 +412,7 @@ def ai(monkeypatch):
     monkeypatch.setattr(thesis_ai, "gemini_key_present", lambda: True)
     monkeypatch.setattr(thesis_ai, "thesis_to_rules",
                         lambda text, ticker: calls["rules"].append((text, ticker)) or reply)
-    def explain(record, table, year, history, events):
+    def explain(record, table, year, history, events, news=None):
         calls["explain"].append(record["ticker"])
         calls["facts"] = (history, events)
         return {"what_changed": "Revenue grew 8.39%, short of your 20% rule.",
@@ -393,7 +429,7 @@ def press(at, label):
 def test_suggest_adds_new_rules_to_the_table_without_saving(app, ai):
     at, _ = app
     thesis_ai, calls = ai
-    at.selectbox[0].set_value("RIVN").run()
+    open_stock(at, "RIVN", "Thesis")
     at.text_area[0].set_value("ROE at least 15% and revenue growth above 20%. Strong brand.")
     press(at, "Suggest rules from text")
     assert not at.exception
@@ -413,7 +449,7 @@ def test_suggest_adds_new_rules_to_the_table_without_saving(app, ai):
 
 def test_suggested_rules_are_saved_with_save_thesis(app, ai):
     at, _ = app
-    at.selectbox[0].set_value("RIVN").run()
+    open_stock(at, "RIVN", "Thesis")
     at.text_area[0].set_value("ROE at least 15% and revenue growth above 20%.")
     press(at, "Suggest rules from text")
     press(at, "Save thesis")
@@ -426,7 +462,7 @@ def test_suggest_without_a_key_explains_what_to_do(app, ai, monkeypatch):
     at, _ = app
     thesis_ai, calls = ai
     monkeypatch.setattr(thesis_ai, "gemini_key_present", lambda: False)
-    at.selectbox[0].set_value("RIVN").run()
+    open_stock(at, "RIVN", "Thesis")
     press(at, "Suggest rules from text")
     assert any("need a Gemini API key" in w.value for w in at.warning) and calls["rules"] == []
 
@@ -444,7 +480,7 @@ def test_explain_button_only_on_a_thesis_that_needs_review(app, ai):
     for title in ("What changed", "Why it matters for your thesis", "What to look at next"):
         assert f"**{title}**" in markdown
     assert "Revenue grew 8.39%, short of your 20% rule." in markdown
-    assert any(c.value == thesis_ai.NEWS_HINT for c in at.caption)
+    assert any(c.value == thesis_ai.NEWS_NOTE for c in at.caption)
     assert not any("Python" in c.value or "Gemini (" in c.value for c in at.caption)
     history, events = calls["facts"]
     assert history[0].startswith("Revenue growth > 20%: FY2023 167.43% (pass), FY2024 12.09% "
@@ -488,11 +524,10 @@ def test_past_years_note_when_yahoo_has_none(app):
 
 def test_company_name_in_the_summary_and_all_theses(app):
     at, _ = app
-    at.selectbox[0].set_value("RIVN").run()
-    assert any(m.value.startswith("**RIVN** · Rivian Automotive, Inc. · Rule check")
-               for m in at.markdown)
     assert result_of(at, "AAPL", "Company") == "Apple Inc."
-    assert result_of(at, "KO", "Company") == ""
+    assert result_of(at, "KO", "Company") == ""        # in neither the SEC list nor Yahoo
+    open_stock(at, "RIVN")
+    assert header(at).startswith("**RIVN** · Rivian Automotive, Inc. · ")
 
 
 # --- new thesis form: company picker, Enter, status labels --------------------------------
@@ -520,6 +555,11 @@ def test_new_thesis_from_a_picked_company(app, monkeypatch):
     assert not at.exception
     saved = thesis_store.get_latest_thesis("TSLA")
     assert saved["ticker"] == "TSLA" and saved["status"] == "considering"
+    # the new thesis opens on the Stock page, on Rule check, with the saved message
+    assert at.sidebar.radio[0].value == "Stock"
+    assert at.session_state["selected_ticker"] == "TSLA"
+    assert at.session_state["stock_tab"] == "Rule check"
+    assert any(s.value == "Saved TSLA thesis, version 1." for s in at.success)
 
 
 def test_a_typed_ticker_is_used_instead_of_the_picked_company(app, monkeypatch):

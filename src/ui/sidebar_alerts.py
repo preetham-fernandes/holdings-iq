@@ -1,8 +1,8 @@
 """Alerts in the sidebar, on every page (CONTRACT section 12).
 
 A short summary only: one line per kind of alert with the tickers, and a button that opens
-the most urgent thesis (review_order) on the tab that explains it. The details are under
-All theses on the Thesis page.
+the most urgent stock (review_order) on the Stock page, on the tab that explains it. Every
+alert is also listed under All theses on the Thesis page.
 
 When everything is already cached (switching tabs or theses, most clicks) the alerts are
 drawn straight away, before the page, so they do not blink. When something has to be
@@ -16,21 +16,13 @@ from src.analysis.event_calcs import today_utc
 from src.analysis.rule_checker import RESULT_REVIEW
 from src.storage.thesis_store import latest_by_ticker, load_theses
 from src.ui import events_panel
+from src.ui.navigation import EVENTS_TAB, RULE_TAB, open_stock
 from src.ui.results_pages import check_thesis, needs_fetch, result_label
-from src.ui.stock_page import (
-    EVENTS_TAB, RULE_TAB, SELECTED_TICKER_KEY, STOCK_PAGE, STOCK_TAB_KEY)
-
-PAGE_KEY = "page"            # key of the navigation radio in app.py
-THESIS_PAGE = "Thesis"
-PAGE_KEY = "page"            # key of the navigation radio in app.py
-THESIS_PAGE = "Thesis"       # stock_page.py imports this when it opens New thesis
 
 
 def _open(ticker, review):
     """Button callback: Stock page, this ticker, on the tab that explains the alert."""
-    st.session_state[PAGE_KEY] = STOCK_PAGE
-    st.session_state[SELECTED_TICKER_KEY] = ticker
-    st.session_state[STOCK_TAB_KEY] = RULE_TAB if review else EVENTS_TAB
+    open_stock(ticker, RULE_TAB if review else EVENTS_TAB)
 
 
 def collect(latest):
@@ -85,4 +77,5 @@ def render_sidebar_alerts(slot, page):
                   help="Opens the most urgent thesis: rules that no longer hold first, then "
                        "the most alerts, purchased before considering, the nearest earnings "
                        "date and the newest filing.")
-        st.caption("Details under All theses on the Thesis page.")
+        st.caption(f"Opens {first} on the Stock page. Every alert is listed under All theses "
+                   "on the Thesis page.")

@@ -1,12 +1,12 @@
 """Stock page (CONTRACT section 13, Stock page and cards).
 
 One holding or watchlist stock in one place: a header (company, sector, last close, rule check
-result, next event) and six tabs. Overview (price comparison chart and current figures),
-Thesis, Rule check and Version history reuse the views of the Thesis page, so they always
-run; Events and filings and News only run while their tab is open. A holding without a thesis
-has an Overview, Events and filings and News, and a button that opens the Thesis page on
-"New thesis". Open it from the Portfolio cards or the sidebar Review button by setting
-SELECTED_TICKER_KEY (and STOCK_TAB_KEY) before the page runs.
+result, next event, alert badges) and six tabs. Overview (price comparison chart and current
+figures), Thesis, Rule check and Thesis history always run, so unsaved edits in the thesis
+form are kept when switching tabs; Events and filings and News only run while their tab is
+open. A holding without a thesis has an Overview, Events and filings and News, and a button
+that opens the Thesis page on New thesis. Open the page from the Portfolio table, the All
+theses table or the sidebar Review button with navigation.open_stock.
 """
 from datetime import datetime, timezone
 
@@ -14,8 +14,10 @@ import pandas as pd
 import streamlit as st
 
 from config.metrics import METRIC_NAMES, METRICS
+from src.analysis.alerts import earnings_soon, earnings_text, filing_text, important_filings
+from src.analysis.event_calcs import today_utc
 from src.analysis.rule_checker import overall_result
-from src.data_sources.company_list import option_label
+from src.data_sources.company_list import display_name, option_label
 from src.storage.portfolio_store import load_portfolio
 from src.storage.thesis_store import latest_by_ticker, load_theses
 from src.ui import events_panel
@@ -25,27 +27,12 @@ from src.ui.results_pages import COLOURS, checked, figures_for, refresh
 from src.ui.stock_chart import price_for, render_stock_chart, sector_for
 from src.ui.thesis_help import render_status_mismatch
 from src.ui.thesis_history import render_history
-from src.ui.thesis_pages import NEW, PENDING_KEY, render_editor, render_lazy, render_rule_check_tab
+from src.ui.navigation import SELECTED_TICKER_KEY, STOCK_TAB_KEY, STOCK_TABS, write_thesis
+from src.ui.thesis_pages import render_editor, render_lazy, render_rule_check_tab, show_flash
 from src.validation.thesis_rules import is_percent, to_display
 from src.validation.tickers import company_name
-from src.ui.thesis_pages import (
-    NEW, PENDING_KEY, PREFILL_KEY, render_editor, render_lazy, render_rule_check_tab)
 
-STOCK_PAGE = "Stock"                    # name of the page in the navigation radio
-SELECTED_TICKER_KEY = "selected_ticker"
-STOCK_TAB_KEY = "stock_tab"
-STOCK_TABS = ["Overview", "Thesis", "Rule check", "Events and filings", "News",
-              "Version history"]
-RULE_TAB, EVENTS_TAB = STOCK_TABS[2], STOCK_TABS[3]
 LAST_TICKER_KEY = "last_stock"          # plain value: widget keys are dropped when the page is left
-
-
-def _write_thesis(ticker):
-    """Button callback: the Thesis page on New thesis, with this ticker filled in."""
-    from src.ui.sidebar_alerts import PAGE_KEY, THESIS_PAGE   # sidebar_alerts imports this module
-    st.session_state[PAGE_KEY] = THESIS_PAGE
-    st.session_state[PENDING_KEY] = NEW
-    st.session_state[PREFILL_KEY] = ticker
 
 
 def _select_ticker(tickers):
@@ -54,7 +41,7 @@ def _select_ticker(tickers):
         last = st.session_state.get(LAST_TICKER_KEY)
         st.session_state[SELECTED_TICKER_KEY] = last if last in tickers else tickers[0]
     choice = st.selectbox("Stock", tickers, key=SELECTED_TICKER_KEY,
-                          format_func=lambda t: option_label(t, company_name(t, fetch=False)))
+                          format_func=lambda t: option_label(t, display_name(t)))
     st.session_state[LAST_TICKER_KEY] = choice
     return choice
 
@@ -72,22 +59,41 @@ def _price_text(price):
     return f"Price \\${price['price']:,.2f} ({when}{saved})"
 
 
-def _next_event_text(ticker):
+def _actions(ticker):
     if events_panel.needs_fetch("actions", ticker):
         with st.spinner(f"Loading event dates for {ticker}..."):
-            actions = events_panel.events_for("actions", ticker)
-    else:
-        actions = events_panel.events_for("actions", ticker)
-    return events_panel.next_event_text(actions)
+            return events_panel.events_for("actions", ticker)
+    return events_panel.events_for("actions", ticker)
+
+
+def alert_badges(ticker, actions, today):
+    """Badges for earnings within 30 days and important SEC filings of the last 30 days.
+    The filings badge only appears once the filings are kept, so the header never waits
+    for SEC EDGAR."""
+    badges = []
+    soon = earnings_soon(actions, today)
+    if soon:
+        badges.append(f":orange-badge[{earnings_text(soon, today)}: review before the results]")
+    found = important_filings(events_panel.cached_only("filings", ticker), today)
+    if found:
+        more = f" +{len(found) - 1} more" if len(found) > 1 else ""
+        badges.append(f":blue-badge[New filing: {filing_text(found[0], today)}{more}]")
+    return badges
 
 
 def _render_header(ticker, current, label):
-    name, sector = company_name(ticker), sector_for(ticker)
+    name, sector = display_name(ticker) or company_name(ticker), sector_for(ticker)
     line = f"**{ticker}**" + (f" · {name}" if name else "")
     line += f" · {sector['sector']}" if sector else ""
     line += f" · {_price_text(price_for(ticker))}"
     badge = f":{COLOURS[label]}-badge[{label}]" if current else ":gray-badge[No thesis yet]"
-    st.markdown(f"{line}  \nRule check {badge} · Next event: {_next_event_text(ticker)}")
+    actions = _actions(ticker)
+    line += (f"  \nRule check {badge} · Next event: "
+             f"{events_panel.next_event_text(actions)}")
+    badges = alert_badges(ticker, actions, today_utc())
+    if badges:
+        line += "  \n" + " ".join(badges)
+    st.markdown(line)
 
 
 def _value_text(metric, value):
@@ -117,7 +123,7 @@ def _render_no_thesis(ticker, what):
 def _render_thesis_tab(ticker, current, latest, held):
     if current is None:
         st.info(f"You have not written a thesis for {ticker} yet.")
-        st.button(f"Write a thesis for {ticker}", on_click=_write_thesis, args=(ticker,),
+        st.button(f"Write a thesis for {ticker}", on_click=write_thesis, args=(ticker,),
                   type="primary", key=f"write_thesis_{ticker}")
         return
     render_status_mismatch(current, held)
@@ -137,6 +143,8 @@ def _render_refresh_row():
 
 def render_stock_page():
     st.subheader("Stock")
+    with st.empty().container():   # messages after saving a thesis
+        show_flash()
     records = load_theses()
     if records is None:
         st.error("Your saved theses could not be read. Open the Thesis page and use 'Replace "
@@ -175,5 +183,5 @@ def render_stock_page():
         if current:
             render_history(records, ticker)
         else:
-            _render_no_thesis(ticker, "is no version history")
+            _render_no_thesis(ticker, "is no thesis history")
     _render_refresh_row()

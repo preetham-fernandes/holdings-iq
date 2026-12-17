@@ -1,5 +1,5 @@
-"""US-listed companies for the "Company or ticker" picker on the Thesis page (CONTRACT
-section 10).
+"""US-listed companies for the "Company or ticker" pickers (New thesis and Add a stock) and
+the company names shown next to tickers (CONTRACT section 10).
 
 The list is the SEC company and ticker list bundled with edgartools: offline, no API key,
 read in a fraction of a second. Only Nasdaq, NYSE and CBOE listings are kept (OTC is left
@@ -11,7 +11,7 @@ import logging
 import re
 from functools import lru_cache
 
-from src.validation.tickers import normalise_ticker
+from src.validation.tickers import company_name, normalise_ticker
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +50,13 @@ def company_list():
         if symbol and exchange in LISTED_EXCHANGES and symbol not in found:
             found[symbol] = clean_name(name) or symbol
     return tuple(sorted(found.items()))
+
+
+def display_name(ticker):
+    """Company name shown next to a ticker on every page, or None. The SEC list first (offline,
+    so no name is ever missing while the page loads, and the same name everywhere), then a
+    name Yahoo already gave for a ticker that is not in the list. Never fetches."""
+    return dict(company_list()).get(ticker) or company_name(ticker, fetch=False)
 
 
 def option_label(ticker, name):
