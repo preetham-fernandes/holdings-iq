@@ -8,8 +8,9 @@ number not found in the facts or the thesis is not shown.
 import json
 import logging
 import re
-from datetime import date
+from datetime import date, datetime, timezone
 
+from config.news import GEMINI_COMPANY_LINES, GEMINI_INDUSTRY_LINES
 from src.analysis.alerts import filing_text, important_filings
 from src.analysis.event_calcs import confirmation_tag, days_until, short_date
 from src.analysis.rule_checker import describe_row
@@ -24,8 +25,9 @@ PARTS = ("what_changed", "why_it_matters", "look_next")
 
 SYSTEM_MESSAGE = """You help a long-term investor review one stock. A program has already
 compared the investor's rules with the company's annual figures, for the latest year and
-for past years, and collected the coming earnings date, the last results, the dividend and
-recent SEC filings. You receive the investor's own reasons and these facts.
+for past years, and collected the coming earnings date, the last results, the dividend,
+recent SEC filings and recent news headlines. You receive the investor's own reasons and
+these facts.
 
 Reply with JSON only, in this shape:
 {"what_changed": "...", "why_it_matters": "...", "look_next": "..."}
@@ -34,15 +36,18 @@ Reply with JSON only, in this shape:
 - why_it_matters: 1 or 2 sentences. How this affects the investor's own reasons, in their
   words where possible.
 - look_next: 1 or 2 sentences. What to check next, taken from the facts: the next earnings
-  date, a recent filing, the latest annual report, or whether the threshold still fits.
+  date, a recent filing, a recent headline, the latest annual report, or whether the
+  threshold still fits.
 
 Strict rules:
 - Use only numbers that appear in the facts or the thesis, written exactly as given. Do not
   calculate, estimate or round any new number, and do not count years yourself. Do not
   mention prices, targets or forecasts.
+- A headline tells you what was reported. Describe what it reported and never repeat its
+  forecasts or price targets. A sentiment word next to a headline is a program's reading of
+  that headline, not a fact about the company.
 - Do not tell the investor to buy, sell or hold, and do not predict the share price.
 - Plain sentences: no headings, lists or markdown. Address the investor as "you"."""
-
 
 def gap_text(row):
     """How far the actual figure is from the threshold, worked out in Python:
@@ -91,9 +96,31 @@ def event_lines(actions, filings, today):
     return lines
 
 
-def facts(thesis, check_table, fiscal_year_end=None, history=None, events=None):
-    """The text Gemini receives: the thesis, one line per rule, and the past years and
-    events lines when given (all worked out in Python)."""
+def news_lines(company, industry):
+    """Plain lines about recent news, worked out in Python: the newest company headlines and
+    the newest industry headlines (counts in config/news.py), each with its short date, source,
+    headline and the sentiment as a word, never the score. News results come from
+    get_company_news / get_industry_news with add_sentiment; None gives no lines."""
+    lines = []
+    for kind, news, count in (("Company", company, GEMINI_COMPANY_LINES),
+                              ("Industry", industry, GEMINI_INDUSTRY_LINES)):
+        for article in ((news or {}).get("articles") or [])[:count]:
+            try:
+                day = datetime.fromisoformat(article["published"]).astimezone(timezone.utc)
+            except (KeyError, TypeError, ValueError):
+                continue
+            source = f", {article['source']}" if article.get("source") else ""
+            title = article["title"].replace('"', "'")
+            line = f'{kind} news, {day.day} {day:%b}{source}: "{title}".'
+            if article.get("sentiment"):
+                line += f" Sentiment reading: {article['sentiment']['label']}."
+            lines.append(line)
+    return lines
+
+
+def facts(thesis, check_table, fiscal_year_end=None, history=None, events=None, news=None):
+    """The text Gemini receives: the thesis, one line per rule, and the past years, events
+    and news lines when given (all worked out in Python)."""
     lines = [f"Stock: {thesis['ticker']} (status: {thesis['status']})"]
     if fiscal_year_end:
         lines.append(f"Figures: fiscal year ending {fiscal_year_end}")
@@ -111,6 +138,10 @@ def facts(thesis, check_table, fiscal_year_end=None, history=None, events=None):
     if events:
         lines.append("Events and filings:")
         lines += [f"- {line}" for line in events]
+    if news:
+        lines.append("Recent news (a sentiment word is a reading of the headline, not a fact "
+                     "about the company):")
+        lines += [f"- {line}" for line in news]
     return "\n".join(lines)
 
 
@@ -142,14 +173,16 @@ def read_parts(reply):
     return {key: text.strip() for key, text in parts.items()}
 
 
-def explain_breach(thesis, check_table, fiscal_year_end=None, history=None, events=None):
+def explain_breach(thesis, check_table, fiscal_year_end=None, history=None, events=None,news=None):
+    # docstring last line: "history, events and news are lines from rule_history.history_lines,
+    # event_lines and news_lines."
     """{"what_changed", "why_it_matters", "look_next"} explaining why the thesis needs
     review, or None when nothing is breached (no call is made), Gemini fails, the reply is
     not the JSON asked for, or it uses a number that is not in the facts.
     history and events are lines from rule_history.history_lines and event_lines."""
     if not check_table or not any(row["status"] == "breach" for row in check_table):
         return None
-    source = facts(thesis, check_table, fiscal_year_end, history, events)
+    source = facts(thesis, check_table, fiscal_year_end, history, events, news)
     reply = call_gemini(source, system=SYSTEM_MESSAGE, json_output=True, temperature=0)
     if reply is None:
         return None

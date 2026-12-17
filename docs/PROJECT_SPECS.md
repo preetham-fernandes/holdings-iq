@@ -36,22 +36,28 @@ Current scope includes:
 - Thesis input: the investor writes their investment thesis for each stock as text. The LLM converts it into measurable rules. The user can edit and confirm the rules before they are saved.
 - Preservation of thesis versions and revisions.
 - Data extraction and validation of tickers and financial metrics.
-- Rule checking: each rule is compared with the latest data and returns pass, breach or n/a.
+- Rule checking: each rule is compared with the latest data and returns pass, breach or n/a. The same rules are also applied to earlier fiscal years so the investor can see when a rule started to fail.
 - Detection of threshold breaches and generation of a personalised "Review Your Thesis" explanation by the LLM. Python decides what is breached, and the LLM only explains.
-- Earnings dates for portfolio holdings, from yfinance.
+- Corporate events for holdings: earnings dates and results, dividends and splits (yfinance), with calendar links, and recent SEC filings (SEC EDGAR).
+- Alerts: a thesis needs attention when a rule is breached, earnings are within 30 days, or an important SEC filing was made in the last 30 days.
+- Stock page: one page per stock with its header (company, sector, latest price, rule check result, next event), a price comparison against its sector ETF and the market (SPY), current figures, and the thesis, rule check, events and filings, news and version history views.
+- News for holdings: company news (Finnhub) filtered for relevance, industry news (Marketaux), headline sentiment scored by FinBERT, a sentiment average per group, and recent headlines given to the LLM as context for the breach explanation.
+- Saved copies: the last successful response for price, price history, sector and news is saved locally and used, marked as a saved copy, when a later request fails.
 - A preloaded demo account (portfolio and theses stored as JSON), so the app does not start blank.
 
 ### Approved technical decisions
 - Metrics (6): `revenue_growth`, `eps_growth`, `net_margin`, `roe`, `debt_to_equity`, `trailing_pe`.
 - Units: decimals (0.10 means 10%).
-- Period: latest annual figures for all metrics. The fiscal year-end date is stored with the metrics.
+- Period: latest annual figures for five metrics; `trailing_pe` uses the last 4 quarters. The fiscal year-end date is stored with the metrics.
 - An unavailable metric is `None`, and its rule result is `n/a`.
 - `metrics.py` is the single source of truth for metric names. No other file hard-codes them. More metrics can be added later by editing that file and the data mapping.
-- Data sources: yfinance for prices, fundamentals and earnings dates. SEC EDGAR for filings (free, no API key, contact email required in the User-Agent, maximum 10 requests per second), with the `edgartools` library.
-- Data is fetched live when the app runs.
-- Storage uses JSON/CSV files.
-- The LLM (Gemini API) thesis conversion may only use the allowed metrics and must return JSON that is validated.
-- `st.cache_data` is used to limit repeated fetching.
+- Data sources: yfinance for prices, price history, sector, fundamentals, earnings dates, dividends and splits. SEC EDGAR for filings and annual EPS (free, no API key, contact email required in the User-Agent, maximum 10 requests per second), with the `edgartools` library. Finnhub for company news (free key). Marketaux for industry news (free key). FinBERT (`ProsusAI/finbert`, run locally with `transformers`) for headline sentiment.
+- Charts are drawn with Plotly and tables are pandas DataFrames.
+- Data is fetched live when the app runs. For price, price history, sector and news, a copy of the last successful response is also saved in `data/cache/`.
+- Keys in `.env`: `GEMINI_API_KEY`, `FINNHUB_API_KEY`, `MARKETAUX_API_KEY`, `EDGAR_IDENTITY`. A missing key disables only the feature that needs it, and the page says which key to add.
+- The LLM (Gemini API) thesis conversion may only use the allowed metrics and must return JSON that is validated. The breach explanation must return JSON, and any number in it must appear in the facts it was given.
+- `st.cache_data` is used to limit repeated fetching. Lifetimes are listed in `CONTRACT.md`.
+- Documentation for readers who did not build the code is in `docs/ARCHITECTURE.md` and `docs/REPORT_NOTES.md`.
 - The application must not be built around or overfitted to specific tickers. It must work for any valid US-listed ticker. Demo tickers will be chosen later.
 
 ### Known limitations to document
@@ -60,6 +66,12 @@ Current scope includes:
 - New filings are only detected when the app runs.
 - Single local user with file storage.
 - LLM output can be inaccurate, so numbers are computed in Python.
+- Free news plans limit coverage: Finnhub's free company news covers North American companies, and Marketaux's free plan returns at most 3 articles per request.
+- Industry news is matched by sector only and can be loosely related. Company news is matched by ticker and company name, so a headline about another company that mentions the stock can appear.
+- Sentiment is FinBERT's reading of a headline alone. It is not a fact about the company and not a forecast.
+- Sector ETFs are proxies for a whole sector, not a narrow industry. Adjusted closes are revised when a dividend is paid, so a saved copy can differ slightly from a fresh fetch.
+- Saved copies exist only for price, price history, sector and news. Fundamentals, earnings, corporate actions and SEC filings are fetched live; if their source fails, the page says the data is unavailable.
+- The first run downloads the FinBERT model, and the first load of SEC filings for large companies can take up to about 30 seconds.
 
 ## 4. Original feature set (full vision)
 Features not listed in Section 3 belong to the future scope in Section 5.
@@ -121,7 +133,7 @@ Features not listed in Section 3 belong to the future scope in Section 5.
 - Preserve historical investment theses and their revisions to track how the investor's original reasoning evolves over time.
 
 ## 5. Future improvements (outside current scope)
-- All original features in Section 4 that are not covered by Section 3.
+- All original features in Section 4 that are not covered by Section 3. Section 3 covers company and industry news with sentiment, earnings and filings, and thesis tracking. Not covered: portfolio market value and profit/loss, sector and company allocation, portfolio performance, macroeconomic news in the interface, news categorisation, and AI news summaries.
 - Automated email and mobile notifications.
 - Brokerage account integrations.
 - Advanced macroeconomic scenario analysis.
@@ -129,11 +141,12 @@ Features not listed in Section 3 belong to the future scope in Section 5.
 - Conversational AI investment research assistant.
 - Multi-user accounts and cloud-based portfolio synchronisation.
 - Automatic detection of new filings on a schedule, and database storage (a hosted version).
+- Saved copies for fundamentals, earnings, corporate actions and SEC filings.
 
 ## 6. Repository structure (scalability guide)
 **Purpose:** this structure is given so the AI understands that the group wants a folder layout designed for scalability. New functions and features should be added as new files inside the folder that matches their purpose, so that existing files never need to be moved or renamed.
 
-**The file and folder names below are dummy examples, not final names.** Use them to understand the intent: one folder per kind of work, small single-purpose files, and shared logic reused by importing functions instead of copying code. Do not treat the exact names as fixed, and do not create files from this list without being asked.
+**The file and folder names below are dummy examples, not final names.** Use them to understand the intent: one folder per kind of work, small single-purpose files, and shared logic reused by importing functions instead of copying code. Do not treat the exact names as fixed, and do not create files from this list without being asked. The actual module map of the built project is in `docs/ARCHITECTURE.md`.
 
 ```
 holdingsiq/

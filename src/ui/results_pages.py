@@ -14,7 +14,7 @@ from src.analysis.rule_checker import (
     check_rules, describe_row, overall_result)
 from src.analysis.alerts import breached_rules
 from src.data_sources.fundamentals import get_fundamentals
-from src.ui import events_panel
+from src.ui import events_panel, news_tab, stock_chart
 from src.validation.tickers import company_name
 
 CACHE_SECONDS = 3600
@@ -43,13 +43,24 @@ def _recent(store_key, ticker, seconds):
     return time.time() - st.session_state.get(store_key, {}).get(ticker, 0) < seconds
 
 
+def ticker_needs_fetch(ticker):
+    """True if getting this ticker's figures will go to Yahoo / EDGAR."""
+    return not (_recent(FETCHED_KEY, ticker, CACHE_SECONDS)
+                or _recent(FAILED_KEY, ticker, RETRY_FAILED_AFTER))
+
+
 def needs_fetch(record):
     """True if checking this thesis will go to Yahoo / EDGAR (nothing usable kept yet).
     Used so the progress bar and spinner only appear when there is something to wait for."""
-    ticker = record["ticker"]
-    return bool(record["rules"]) and not (_recent(FETCHED_KEY, ticker, CACHE_SECONDS)
-                                          or _recent(FAILED_KEY, ticker, RETRY_FAILED_AFTER))
+    return bool(record["rules"]) and ticker_needs_fetch(record["ticker"])
 
+
+def figures_for(ticker):
+    """Fundamentals result for any ticker, with a spinner only when fetching."""
+    if ticker_needs_fetch(ticker):
+        with st.spinner(f"Loading figures for {ticker}..."):
+            return fundamentals_for(ticker)
+    return fundamentals_for(ticker)
 
 def fundamentals_for(ticker):
     """Fundamentals result from the cache or a live fetch, or None. Never raises."""
@@ -72,6 +83,8 @@ def refresh():
     st.session_state[FAILED_KEY] = {}
     st.session_state[FETCHED_KEY] = {}
     events_panel.refresh()
+    stock_chart.refresh()
+    news_tab.refresh()
 
 
 def check_thesis(record):

@@ -9,6 +9,7 @@ from src.ui.input_pages import render_portfolio_page
 from src.ui import sidebar_alerts
 from src.ui.sidebar_alerts import PAGE_KEY
 from src.ui.thesis_pages import render_thesis_page
+from src.ui.stock_page import render_stock_page
 
 logging.basicConfig(
     level=logging.INFO,
@@ -16,8 +17,8 @@ logging.basicConfig(
 )
 
 # Only implemented pages are listed. Later stages add entries here.
-PAGES = {"Portfolio": render_portfolio_page, "Thesis": render_thesis_page}
-
+PAGES = {"Portfolio": render_portfolio_page, "Stock": render_stock_page,
+         "Thesis": render_thesis_page}
 
 def render_sidebar():
     """App name, navigation, a slot for alerts (filled after the page) and informational
@@ -29,7 +30,6 @@ def render_sidebar():
     st.sidebar.divider()
     st.sidebar.subheader("System status")
     st.sidebar.write("Storage: local JSON files")
-    st.sidebar.write("Gemini API key: not checked")
     st.sidebar.write("Gemini API key: " + ("configured" if gemini_key_present() else "missing"))
     return page, alerts_slot
 

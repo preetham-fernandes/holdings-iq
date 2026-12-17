@@ -3,6 +3,7 @@ import streamlit as st
 
 from src.storage.portfolio_store import (
     add_holding, load_portfolio, reset_portfolio_to_demo, save_portfolio, validate_holding)
+from src.ui.holding_cards import render_holding_cards
 
 FLASH_KEY = "portfolio_message"
 CONFIRM_KEY = "confirm_manage"
@@ -86,4 +87,5 @@ def render_portfolio_page():
     _show_flash()
     render_add_holding_form()
     render_portfolio_table()
+    render_holding_cards()
     render_manage_portfolio()

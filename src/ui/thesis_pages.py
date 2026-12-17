@@ -11,7 +11,7 @@ import pandas as pd
 import streamlit as st
 
 from config.metrics import ALLOWED_OPERATORS, METRIC_NAMES, METRICS
-from src.data_sources.company_list import company_list, picker_options, ticker_from_option
+from src.data_sources.company_list import company_list, picker_options, ticker_from_option, option_label
 from src.storage.portfolio_store import load_portfolio
 from src.storage.thesis_store import (
     clear_theses, latest_by_ticker, load_theses, reset_theses_to_demo, save_thesis,
@@ -47,6 +47,9 @@ COLUMNS = ["Metric", "Operator", "Value"]
 METRIC_OPTION = {m: f"{METRICS[m]['label']} ({'%' if is_percent(m) else 'x'})"
                  for m in METRIC_NAMES}
 OPTION_METRIC = {option: m for m, option in METRIC_OPTION.items()}
+PICK_KEY = "thesis_company_pick"
+TYPED_KEY = "thesis_typed_ticker"
+PREFILL_KEY = "thesis_prefill_ticker"   # set by "Write a thesis for X" on the Stock page
 
 
 def _flash(*messages):
@@ -60,6 +63,16 @@ def _show_flash():
 
 
 # --- choosing and editing a thesis -----------------------------------------
+def _prefill(ticker, companies, options):
+    """Fill the picker (or, for a ticker that is not in the list, the typed box) with the
+    ticker sent from the Stock page. Runs before the two widgets are drawn."""
+    label = option_label(ticker, dict(companies).get(ticker))
+    if label in options:
+        st.session_state[PICK_KEY] = label
+        st.session_state[TYPED_KEY] = ""
+    else:
+        st.session_state[PICK_KEY] = None
+        st.session_state[TYPED_KEY] = ticker
 
 def render_selector(latest):
     options = [NEW] + list(latest)
@@ -146,26 +159,26 @@ def _save(draft, current, latest):
 
 
 def _pick_ticker(latest):
-    """"Company or ticker" for a new thesis: type part of a name or a ticker and pick it.
-    Holdings without a thesis come first; tickers that already have a thesis are left out.
-    A ticker that is not in the list goes in the box under "Not in the list?" (it wins when
-    filled; checked on save). The list has no "add what I typed" entry, because pressing
-    Enter would pick it and save a company name as a ticker. Falls back to a plain ticker
-    box when the company list cannot be read."""
     companies = company_list()
+    prefill = st.session_state.pop(PREFILL_KEY, None)
     if not companies:
-        return st.text_input("Ticker", placeholder="AAPL")
+        if prefill:
+            st.session_state[TYPED_KEY] = prefill
+        return st.text_input("Ticker", placeholder="AAPL", key=TYPED_KEY)
     holdings = load_portfolio() or []
     options = picker_options(companies, exclude=latest,
                              first=[h["ticker"] for h in holdings])
+    if prefill:
+        _prefill(prefill, companies, options)
     choice = st.selectbox(
-        "Company or ticker", options, index=None, filter_mode="contains",
+        "Company or ticker", options, index=None, filter_mode="contains", key=PICK_KEY,
         placeholder="Type a company name or ticker, like Tesla or TSLA",
         help="US stocks listed on Nasdaq, NYSE or CBOE. Your holdings without a thesis come "
              "first. Stocks that already have a thesis are not listed: open them from "
              "'Open a thesis'.")
-    with st.expander("Not in the list? Type the ticker"):
-        typed = st.text_input("Ticker", placeholder="TSLA",
+    with st.expander("Not in the list? Type the ticker",
+                     expanded=bool(st.session_state.get(TYPED_KEY))):
+        typed = st.text_input("Ticker", placeholder="TSLA", key=TYPED_KEY,
                               help="Used instead of the company picked above.")
     return typed.strip() or ticker_from_option(choice)
 
@@ -277,6 +290,25 @@ def _summary(current):
     return result, label
 
 
+def render_rule_check_tab(current, result):
+    """Rule check tab: the rule lines, the past years and, when the thesis needs review,
+    Explain with AI. Shared by the Thesis page and the Stock page."""
+    label_now = render_rule_check(current, result)
+    render_past_years(current, result)
+    if label_now == RESULT_REVIEW:
+        thesis_ai.render_explain(current, result)
+
+
+def render_lazy(tab, render, loading_text):
+    """Runs render() only while the tab is open. A closed tab holds an empty placeholder of
+    the same height, so the sections below it do not flash up when it opens."""
+    if tab.open:
+        render()
+    else:
+        with st.container(height=EVENTS_PLACEHOLDER_HEIGHT, border=False):
+            st.caption(loading_text)
+
+
 def render_open_thesis(current, records, latest):
     """Tabs for the open thesis. The Events tab only loads when it is open, because SEC
     filings can take a while; the other tabs always run, so unsaved edits in the form are
@@ -287,16 +319,10 @@ def render_open_thesis(current, records, latest):
     with thesis_tab:
         render_editor(current, latest)
     with check_tab:
-        label_now = render_rule_check(current, result)
-        render_past_years(current, result)
-        if label_now == RESULT_REVIEW:
-            thesis_ai.render_explain(current, result)
+        render_rule_check_tab(current, result)
     with events_tab:
-        if events_tab.open:
-            render_events_tab(current, label)
-        else:   # keeps the tab's height, so "All theses" does not flash up when it opens
-            with st.container(height=EVENTS_PLACEHOLDER_HEIGHT, border=False):
-                st.caption(f"Loading events and filings for {current['ticker']}...")
+        render_lazy(events_tab, lambda: render_events_tab(current, label),
+                    f"Loading events and filings for {current['ticker']}...")
     with history_tab:
         render_history(records, current["ticker"])
 

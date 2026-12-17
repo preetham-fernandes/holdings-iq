@@ -12,7 +12,8 @@ import streamlit as st
 from src.analysis.event_calcs import today_utc
 from src.analysis.rule_history import history_lines, history_table
 from src.llm.client import gemini_key_present
-from src.llm.explain_breach import event_lines, explain_breach
+from src.llm.explain_breach import event_lines, explain_breach, news_lines
+from src.ui.news_tab import company_news_for, industry_news_for
 from src.llm.thesis_to_rules import thesis_to_rules
 from src.ui import events_panel
 from src.validation.thesis_rules import format_rule
@@ -136,19 +137,22 @@ def render_messages(suffix):
 SECTIONS = (("what_changed", "What changed"),
             ("why_it_matters", "Why it matters for your thesis"),
             ("look_next", "What to look at next"))
-NEWS_HINT = "For recent news and sentiment, check the News page."
+NEWS_NOTE = ("Recent company and industry headlines are part of the facts when they are "
+             "available. A sentiment word is a reading of a headline, not a fact about the "
+             "company.")
 NOT_SHOWN = ("Couldn't explain this right now, or the answer used numbers that are not in "
              "your figures, so it was not shown. Try again later.")
 
 
 def explain_facts(record, result, today):
-    """(past years lines, events lines) for explain_breach, worked out in Python."""
+    """(past years lines, events lines, news lines) for explain_breach, worked out in Python."""
     table, data = result
     history = history_lines(history_table(table, data))
     ticker = record["ticker"]
     events = event_lines(events_panel.events_for("actions", ticker),
                          events_panel.events_for("filings", ticker), today)
-    return history, events
+    news = news_lines(company_news_for(ticker), industry_news_for(ticker))
+    return history, events, news
 
 
 def _plain(text):
@@ -172,9 +176,9 @@ def render_explain(record, result):
                        "file.")
             return
         with st.spinner("Gemini is writing an explanation..."):
-            history, events = explain_facts(record, result, today_utc())
+            history, events, news = explain_facts(record, result, today_utc())
             cache[key] = explain_breach(record, table, (data or {}).get("fiscal_year_end"),
-                                        history, events)
+                                        history, events, news)
     parts = cache[key]
     if parts is None:
         st.warning(NOT_SHOWN)
@@ -184,4 +188,4 @@ def render_explain(record, result):
         st.markdown(f"**Why {record['ticker']} needs review**")
         for name, title in SECTIONS:
             st.markdown(f"**{title}**  \n{_plain(parts[name])}")
-        st.caption(NEWS_HINT)
+        st.caption(NEWS_NOTE)

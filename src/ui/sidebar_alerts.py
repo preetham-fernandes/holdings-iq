@@ -17,18 +17,20 @@ from src.analysis.rule_checker import RESULT_REVIEW
 from src.storage.thesis_store import latest_by_ticker, load_theses
 from src.ui import events_panel
 from src.ui.results_pages import check_thesis, needs_fetch, result_label
-from src.ui.thesis_pages import PENDING_KEY, TAB_KEY, TABS
+from src.ui.stock_page import (
+    EVENTS_TAB, RULE_TAB, SELECTED_TICKER_KEY, STOCK_PAGE, STOCK_TAB_KEY)
 
 PAGE_KEY = "page"            # key of the navigation radio in app.py
 THESIS_PAGE = "Thesis"
-RULE_TAB, EVENTS_TAB = TABS[1], TABS[2]
+PAGE_KEY = "page"            # key of the navigation radio in app.py
+THESIS_PAGE = "Thesis"       # stock_page.py imports this when it opens New thesis
 
 
 def _open(ticker, review):
-    """Button callback: Thesis page, this thesis, on the tab that explains the alert."""
-    st.session_state[PAGE_KEY] = THESIS_PAGE
-    st.session_state[PENDING_KEY] = ticker
-    st.session_state[TAB_KEY] = RULE_TAB if review else EVENTS_TAB
+    """Button callback: Stock page, this ticker, on the tab that explains the alert."""
+    st.session_state[PAGE_KEY] = STOCK_PAGE
+    st.session_state[SELECTED_TICKER_KEY] = ticker
+    st.session_state[STOCK_TAB_KEY] = RULE_TAB if review else EVENTS_TAB
 
 
 def collect(latest):
